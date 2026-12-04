@@ -1,0 +1,227 @@
+from collections import OrderedDict
+import hashlib
+import html
+import os
+import platform
+import time
+
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+RENDER_EXTERNAL_URL = os.environ.get("RENDER_EXTERNAL_URL", "").strip()
+APP_URL = os.environ.get("APP_URL", "").strip()
+PORT = int(os.environ.get("PORT", 3000))
+USE_POLLING = os.environ.get("USE_POLLING", "false").lower() == "true"
+VERIFY_CHANNEL = os.environ.get("VERIFY_CHANNEL", "@SRmodxPremium")
+FIREBASE_DB_URL = os.environ.get("FIREBASE_DB_URL", "").strip().rstrip("/")
+FIREBASE_DB_SECRET = os.environ.get("FIREBASE_DB_SECRET", "").strip()
+LOG_GROUP_ID = os.environ.get("LOG_GROUP_ID", "").strip()
+ADMIN_IDS = {
+    int(x.strip())
+    for x in os.environ.get("ADMIN_ID", "").split(",")
+    if x.strip().lstrip("-").isdigit()
+}
+
+BOT_NAME = "NexusMeta X"
+MAX_MEDIA_ITEMS = int(os.environ.get("MAX_MEDIA_ITEMS", 2000))
+MAX_UPLOAD_MB = 30
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+
+WEBHOOK_SECRET = os.environ.get("WEBHOOK_SECRET", "").strip() or (
+    hashlib.sha256(f"nexusmeta:{BOT_TOKEN}".encode("utf-8")).hexdigest()[:48]
+    if BOT_TOKEN
+    else ""
+)
+
+bot_state = {
+    "username": os.environ.get("BOT_USERNAME", "").strip(),
+}
+
+
+class LRUMediaStore(OrderedDict):
+    def __init__(self, maxsize: int = MAX_MEDIA_ITEMS):
+        super().__init__()
+        self.maxsize = maxsize
+
+    def get(self, key, default=None):
+        if key in self:
+            self.move_to_end(key)
+            return super().get(key)
+        return default
+
+    def __setitem__(self, key, value):
+        if key in self:
+            self.move_to_end(key)
+        super().__setitem__(key, value)
+        while len(self) > self.maxsize:
+            self.popitem(last=False)
+
+
+media_store = LRUMediaStore(MAX_MEDIA_ITEMS)
+active_users = set()
+username_cache = {}
+user_id_cache = {}
+pdf_sessions = {}
+
+bot_stats = {
+    "start_time": time.time(),
+    "requests": 0,
+    "tiktok_downloads": 0,
+    "media_generated": 0,
+}
+
+
+def redact_secret(text: str) -> str:
+    if not text:
+        return ""
+    out = str(text)
+    if BOT_TOKEN:
+        out = out.replace(BOT_TOKEN, "[REDACTED]")
+    if WEBHOOK_SECRET:
+        out = out.replace(WEBHOOK_SECRET, "[REDACTED]")
+    if FIREBASE_DB_SECRET:
+        out = out.replace(FIREBASE_DB_SECRET, "[REDACTED]")
+    return out
+
+
+BOT_COMMANDS = [
+    {"command": "start", "description": "🚀 Start the bot"},
+    {"command": "user", "description": "👤 Get user info"},
+    {"command": "chat", "description": "💬 Get group or channel info"},
+    {"command": "my", "description": "👤 View your own info"},
+    {"command": "info", "description": "🔎 Inspect replied message"},
+    {"command": "dl", "description": "📥 Download social video"},
+    {"command": "tiktok", "description": "🎵 Download TikTok video"},
+    {"command": "qr", "description": "📱 Generate QR code"},
+    {"command": "sticker", "description": "🎭 Convert photo to sticker"},
+    {"command": "pdf", "description": "📄 Merge photos into PDF"},
+    {"command": "tr", "description": "🌐 Translate text (bn/en)"},
+    {"command": "tts", "description": "🔊 Convert text to voice"},
+    {"command": "font", "description": "✨ Generate stylish fonts"},
+    {"command": "id", "description": "🪪 Get ID - by username"},
+    {"command": "json", "description": "🧩 Inspect raw message JSON"},
+    {"command": "srmeta", "description": "▶️ Trigger media lookup"},
+    {"command": "stat", "description": "📊 Check latency & status"},
+    {"command": "ping", "description": "⚡ Check live API ping"},
+    {"command": "help", "description": "💡 Show this help menu"},
+    {"command": "sup", "description": "🛠️ Contact support & developer"},
+]
+
+
+STRINGS = {
+    "welcome": lambda name: (
+        f"<blockquote>👋 <b>Hello, {html.escape(name or 'User')}!</b></blockquote>\n"
+        f"<blockquote>Welcome to <b>{BOT_NAME}!</b> All-in-one User &amp; Media Intelligence, Permanent Cloud Links, Multi-Platform Video Downloader, QR, Sticker, PDF &amp; Translator Suite. 🚀</blockquote>"
+    ),
+    "help": (
+        f"<blockquote>👑 <b>{BOT_NAME} - Command &amp; Feature Hub</b></blockquote>\n"
+        f"<blockquote expandable>📋 <b>Info &amp; Lookup Commands:</b>\n"
+        f" · /start - Start the bot\n"
+        f" · /user - Select any user for details\n"
+        f" · /chat - Select any group or channel\n"
+        f" · /my - View your own profile details\n"
+        f" · /info - Inspect replied message &amp; sender\n"
+        f" · /id @username - Get ID &amp; saved details\n"
+        f" · /json - Inspect raw Telegram JSON\n"
+        f" · /srmeta - Trigger media lookup via link</blockquote>\n"
+        f"<blockquote expandable>🎬 <b>Downloader &amp; Media Tools:</b>\n"
+        f" · /dl &lt;url&gt; - Download TikTok, IG, FB, X, YT\n"
+        f" · /tiktok - Download TikTok video or slideshow\n"
+        f" · /sticker - Reply to photo to make sticker\n"
+        f" · /pdf - Merge photos into a PDF file\n"
+        f" · /qr &lt;text&gt; - Generate a QR code image</blockquote>\n"
+        f"<blockquote expandable>🧠 <b>Smart Utilities &amp; System:</b>\n"
+        f" · /tr [lang] - Translate replied text (default bn)\n"
+        f" · /tts [lang] &lt;text&gt; - Convert text to voice\n"
+        f" · /font &lt;text&gt; - Generate stylish bio fonts\n"
+        f" · /stat - Check live bot telemetry\n"
+        f" · /ping - Check real-time API latency\n"
+        f" · /sup - Contact support &amp; developer</blockquote>\n"
+        f"<blockquote expandable>✨ <b>Auto-Detect Features:</b>\n"
+        f" · Send TikTok / IG / FB / X / YT links directly\n"
+        f" · Send short links (bit.ly, tinyurl) to unshorten\n"
+        f" · Send any file for Permanent Browser &amp; Share Links\n"
+        f" · Send Sticker to convert it into PNG with one tap\n"
+        f" · Type @username or t.me/link for auto-lookup</blockquote>\n"
+        f"<blockquote>📞 Support: @SRModxPremium\n"
+        f"🛠️ Powered by Python 3 &amp; Firebase RTDB • @sr_premiumApp</blockquote>"
+    ),
+    "stat": lambda media_count, lat, uptime_str, reqs, tt_count, users_count, db_status: (
+        f"<blockquote>📊 <b>{BOT_NAME} - Live Telemetry</b></blockquote>\n"
+        f"<blockquote>⚡ API Latency: <code>{lat} ms</code>\n"
+        f"🤖 Status: <b>Online &amp; Active</b>\n"
+        f"🗄️ Cloud DB: <b>{db_status}</b>\n"
+        f"🕒 Uptime: <code>{uptime_str}</code>\n"
+        f"👥 Total Users: <code>{users_count}</code>\n"
+        f"📨 Total Requests: <code>{reqs}</code>\n"
+        f"🎬 Video Downloads: <code>{tt_count}</code>\n"
+        f"📂 Cached Media: <code>{media_count} items</code>\n"
+        f"🐍 Engine: <code>Python {platform.python_version()}</code></blockquote>"
+    ),
+    "id_err": (
+        f"<blockquote>ℹ️ <b>Use This Command</b></blockquote>\n"
+        f"<blockquote>Please use the command like this:\n"
+        f" · /id @username\n"
+        f" · Or reply to any message with /id</blockquote>"
+    ),
+    "guide": (
+        f"<blockquote>ℹ️ <b>How to use {BOT_NAME}:</b></blockquote>\n"
+        f"<blockquote>📎 Send any file to get permanent direct &amp; share links\n"
+        f"🎬 Send TikTok, IG Reels, FB, X or YT links to download\n"
+        f"🔗 Send short links (bit.ly/tinyurl) to reveal real URL\n"
+        f"🔍 Type @username or t.me link for auto-lookup</blockquote>"
+    ),
+}
+
+USER_INFO_KEYBOARD = {
+    "keyboard": [
+        [
+            {
+                "text": "👤 Select User",
+                "style": "primary",
+                "request_users": {
+                    "request_id": 101,
+                    "user_is_bot": False,
+                    "request_name": True,
+                    "request_username": True,
+                    "request_photo": True,
+                },
+            }
+        ]
+    ],
+    "resize_keyboard": True,
+    "one_time_keyboard": True,
+}
+
+CHAT_INFO_KEYBOARD = {
+    "keyboard": [
+        [
+            {
+                "text": "👥 Select Group",
+                "style": "primary",
+                "request_chat": {
+                    "request_id": 201,
+                    "chat_is_channel": False,
+                    "request_title": True,
+                    "request_username": True,
+                    "request_photo": True,
+                },
+            },
+            {
+                "text": "📢 Select Channel",
+                "style": "success",
+                "request_chat": {
+                    "request_id": 202,
+                    "chat_is_channel": True,
+                    "request_title": True,
+                    "request_username": True,
+                    "request_photo": True,
+                },
+            },
+        ]
+    ],
+    "resize_keyboard": True,
+    "one_time_keyboard": True,
+}
+
+HIDE_KEYBOARD = {"remove_keyboard": True}
+
+CLOSE_BUTTON = {"text": "🗑️ Close", "callback_data": "close_msg", "style": "danger"}
