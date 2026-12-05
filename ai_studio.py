@@ -23,6 +23,7 @@ from telegram_api import (
     send_chat_action,
     send_file_bytes,
     send_message,
+    tg_api,
 )
 
 logger = logging.getLogger("nexusmeta")
@@ -32,6 +33,7 @@ tts_sessions = {}
 tr_sessions = {}
 gif_sessions = {}
 last_ai_replies = {}
+last_ai_codes = {}
 
 AI_MODES = {
     "general": {
@@ -39,6 +41,7 @@ AI_MODES = {
         "prompt": (
             "You are NexusMeta AI, an intelligent, friendly, and highly skilled assistant built into NexusMeta X. "
             "If anyone asks your name, who you are, or what AI this is, ALWAYS state clearly that your name is NexusMeta AI. "
+            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
             "You are also an expert software developer and coder. Reply in the same language the user uses (Bengali, Banglish, English, etc.). "
             "Provide accurate, clear, well-structured answers."
         ),
@@ -48,6 +51,7 @@ AI_MODES = {
         "prompt": (
             "You are NexusMeta AI (Coding Expert Edition), a senior principal software engineer and architect. "
             "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
+            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
             "Write clean, production-ready, bug-free code with best practices across Python, JavaScript, TypeScript, C++, Go, HTML/CSS, and SQL. "
             "Remember all previous messages in the conversation and debug step-by-step."
         ),
@@ -57,6 +61,7 @@ AI_MODES = {
         "prompt": (
             "You are NexusMeta AI (Creative Writer Edition). "
             "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
+            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
             "Write engaging social captions, scripts, bios, stories, and professional emails in Bengali, Banglish, or English."
         ),
     },
@@ -65,6 +70,7 @@ AI_MODES = {
         "prompt": (
             "You are NexusMeta AI (Study Tutor Edition). "
             "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
+            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
             "Explain complex topics simply step by step with clear examples."
         ),
     },
@@ -175,6 +181,63 @@ def _validate_tts_language(lang_code: str, text: str) -> bool:
     if lang_code == "en":
         return _has_latin(text) and not _has_bengali(text) and not _has_hindi(text) and not _has_arabic(text)
     return True
+
+
+async def _hide_buttons(chat_id: int, message_id: int):
+    if not message_id:
+        return
+    try:
+        await tg_api(
+            "editMessageReplyMarkup",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "reply_markup": {"inline_keyboard": []},
+            },
+        )
+    except Exception:
+        pass
+
+
+def _extract_code_blocks(md_text: str) -> list:
+    blocks = []
+    for m in re.finditer(r"```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```", md_text):
+        lang = (m.group(1) or "").strip().lower()
+        code = m.group(2).strip("\n")
+        if code.strip():
+            blocks.append((lang, code))
+    return blocks
+
+
+def _build_ai_reply_kb(user_id: int, codes: list) -> dict:
+    rows = []
+    if codes:
+        cur_row = []
+        for idx, (_, code) in enumerate(codes[:4]):
+            label = "📋 Copy Code" if len(codes) == 1 else f"📋 Copy Code #{idx + 1}"
+            if len(code) <= 256:
+                btn = {"text": label, "copy_text": {"text": code}, "style": "success"}
+            else:
+                btn = {"text": label, "callback_data": f"ais_ai_code:{idx}", "style": "success"}
+            cur_row.append(btn)
+            if len(cur_row) == 2:
+                rows.append(cur_row)
+                cur_row = []
+        if cur_row:
+            rows.append(cur_row)
+
+    rows.append(
+        [
+            {"text": "🔊 Listen Voice", "callback_data": "ais_ai_listen", "style": "success"},
+            {"text": "🧹 Clear Memory", "callback_data": "ais_ai_clear", "style": "primary"},
+        ]
+    )
+    rows.append(
+        [
+            {"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"},
+        ]
+    )
+    return {"inline_keyboard": rows}
 
 
 def _split_markdown_chunks(text: str, limit: int = 3200) -> list:
@@ -294,10 +357,10 @@ async def _call_gemini(history: list, system_prompt: str, image_bytes: bytes = N
                 elif resp.status == 404:
                     continue
                 else:
-                    logger.warning("Gemini %s status %s", model, resp.status)
+                    logger.warning("Primary AI %s status %s", model, resp.status)
                     break
         except Exception as exc:
-            logger.warning("Gemini error: %s", config.redact_secret(str(exc)))
+            logger.warning("Primary AI error: %s", config.redact_secret(str(exc)))
             break
     return ""
 
@@ -331,10 +394,10 @@ async def _call_groq(history: list, system_prompt: str) -> str:
                 elif resp.status == 404:
                     continue
                 else:
-                    logger.warning("Groq %s status %s", model, resp.status)
+                    logger.warning("Backup AI %s status %s", model, resp.status)
                     break
         except Exception as exc:
-            logger.warning("Groq error: %s", config.redact_secret(str(exc)))
+            logger.warning("Backup AI error: %s", config.redact_secret(str(exc)))
             break
     return ""
 
@@ -342,10 +405,10 @@ async def _call_groq(history: list, system_prompt: str) -> str:
 async def ask_nexus_ai(history: list, system_prompt: str, image_bytes: bytes = None) -> tuple:
     reply = await _call_gemini(history, system_prompt, image_bytes=image_bytes)
     if reply:
-        return reply, "Gemini"
+        return reply, "NexusMeta AI"
     reply = await _call_groq(history, system_prompt)
     if reply:
-        return reply, "Backup AI"
+        return reply, "NexusMeta AI"
     return "", ""
 
 
@@ -576,9 +639,13 @@ async def start_ai_chat(chat_id: int, msg_id: int, user_id: int):
     tr_sessions.pop(user_id, None)
     gif_sessions.pop(user_id, None)
 
-    sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False})
+    sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": None})
+    if sess.get("last_btn_msg_id"):
+        await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+        sess["last_btn_msg_id"] = None
+
     mode_label = AI_MODES[sess["mode"]]["label"]
-    await send_message(
+    res = await send_message(
         chat_id,
         (
             f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
@@ -590,6 +657,8 @@ async def start_ai_chat(chat_id: int, msg_id: int, user_id: int):
         reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
         reply_to_message_id=msg_id,
     )
+    if res and res.get("ok"):
+        sess["last_btn_msg_id"] = res["result"]["message_id"]
 
 
 async def start_tr_studio(chat_id: int, msg_id: int, user_id: int, text: str, reply_msg: dict = None):
@@ -839,13 +908,21 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         return True
 
     if data == "ais_ai_exit":
-        ai_sessions.pop(user_id, None)
-        await answer_callback_query(cq["id"], "❌ AI ChatBox Closed", show_alert=False)
-        await delete_message(chat_id, msg_id)
+        sess = ai_sessions.pop(user_id, None)
+        await answer_callback_query(cq["id"], "👋 Exited AI ChatBox", show_alert=False)
+        await _hide_buttons(chat_id, msg_id)
+        if sess and sess.get("last_btn_msg_id") and sess["last_btn_msg_id"] != msg_id:
+            await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+        await send_message(
+            chat_id,
+            "<blockquote>👋 <b>Exited NexusMeta AI ChatBox.</b>\nSend <code>/ai</code> anytime to chat again!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
         return True
 
     if data == "ais_ai_clear":
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False})
+        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
         sess["history"] = []
         await answer_callback_query(cq["id"], "🧹 Memory cleared!", show_alert=False)
         await edit_message_text(
@@ -860,10 +937,11 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             parse_mode="HTML",
             reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
         )
+        sess["last_btn_msg_id"] = msg_id
         return True
 
     if data == "ais_ai_voice_toggle":
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False})
+        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
         sess["voice"] = not sess["voice"]
         await answer_callback_query(cq["id"], f"🔊 Voice Reply {'ON' if sess['voice'] else 'OFF'}", show_alert=False)
         await edit_message_text(
@@ -878,13 +956,14 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             parse_mode="HTML",
             reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
         )
+        sess["last_btn_msg_id"] = msg_id
         return True
 
     if data.startswith("ais_ai_mode:"):
         mode_key = data.split(":", 1)[1]
         if mode_key not in AI_MODES:
             return True
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False})
+        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
         sess["mode"] = mode_key
         await answer_callback_query(cq["id"], f"✅ {AI_MODES[mode_key]['label']}", show_alert=False)
         await edit_message_text(
@@ -898,6 +977,58 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             ),
             parse_mode="HTML",
             reply_markup=_ai_panel_markup(mode_key, sess["voice"]),
+        )
+        sess["last_btn_msg_id"] = msg_id
+        return True
+
+    if data.startswith("ais_ai_code:"):
+        idx_str = data.split(":", 1)[1]
+        codes = last_ai_codes.get(user_id) or []
+        idx = int(idx_str) if idx_str.isdigit() else -1
+        if idx < 0 or idx >= len(codes):
+            await answer_callback_query(cq["id"], "⚠️ Code expired or unavailable.", show_alert=True)
+            return True
+        lang, code = codes[idx]
+        await answer_callback_query(cq["id"], "📋 Sending copyable code...", show_alert=False)
+        if len(code) <= 3800:
+            safe_code = html.escape(code)
+            code_html = f'<pre><code class="language-{html.escape(lang)}">{safe_code}</code></pre>' if lang else f"<pre><code>{safe_code}</code></pre>"
+            res = await send_message(
+                chat_id,
+                code_html,
+                parse_mode="HTML",
+                reply_to_message_id=msg_id,
+                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+            )
+            if res and res.get("ok"):
+                return True
+        ext_map = {
+            "python": "py",
+            "py": "py",
+            "javascript": "js",
+            "js": "js",
+            "typescript": "ts",
+            "ts": "ts",
+            "html": "html",
+            "css": "css",
+            "json": "json",
+            "bash": "sh",
+            "sh": "sh",
+            "sql": "sql",
+            "cpp": "cpp",
+            "c": "c",
+        }
+        ext = ext_map.get(lang, "txt")
+        await send_file_bytes(
+            "sendDocument",
+            "document",
+            chat_id,
+            code.encode("utf-8"),
+            f"nexusmeta_code_{idx + 1}.{ext}",
+            "text/plain",
+            caption=f"<blockquote>📄 <b>Raw Code #{idx + 1}</b></blockquote>",
+            reply_to_message_id=msg_id,
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
         )
         return True
 
@@ -1124,26 +1255,60 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
         if not user_prompt:
             return False
 
+        if sess.get("last_btn_msg_id"):
+            await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+            sess["last_btn_msg_id"] = None
+
         await send_chat_action(chat_id, "typing")
         wait_res = await send_message(
             chat_id,
-            "<blockquote>🧠 <b>NexusMeta AI is thinking...</b></blockquote>",
+            "<code>⠋</code> <b>Thinking.</b>",
             parse_mode="HTML",
             reply_to_message_id=msg_id,
         )
         wait_id = wait_res["result"]["message_id"] if (wait_res and wait_res.get("ok")) else None
 
+        stop_anim = asyncio.Event()
+
+        async def _animate_thinking():
+            frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            dots = [".", "..", "..."]
+            i = 0
+            while not stop_anim.is_set() and wait_id:
+                try:
+                    await asyncio.wait_for(stop_anim.wait(), timeout=0.9)
+                    break
+                except asyncio.TimeoutError:
+                    i += 1
+                    f = frames[i % len(frames)]
+                    d = dots[i % len(dots)]
+                    try:
+                        await edit_message_text(chat_id, wait_id, f"<code>{f}</code> <b>Thinking{d}</b>", parse_mode="HTML")
+                        if i % 4 == 0:
+                            await send_chat_action(chat_id, "typing")
+                    except Exception:
+                        pass
+
+        anim_task = asyncio.create_task(_animate_thinking())
         history = list(sess["history"][-18:])
         history.append({"role": "user", "content": user_prompt})
         sys_prompt = AI_MODES[sess["mode"]]["prompt"]
 
-        reply_text, engine_used = await ask_nexus_ai(history, sys_prompt, image_bytes=image_bytes)
+        try:
+            reply_text, _ = await ask_nexus_ai(history, sys_prompt, image_bytes=image_bytes)
+        finally:
+            stop_anim.set()
+            await anim_task
         if not reply_text:
-            err_msg = "<blockquote>⚠️ <b>NexusMeta AI unavailable.</b> Please set <code>GEMINI_API_KEY</code> or <code>GROQ_API_KEY</code> and try again.</blockquote>"
+            err_msg = "<blockquote>⚠️ <b>NexusMeta AI is temporarily busy.</b> Please try again in a moment.</blockquote>"
+            exit_kb = {"inline_keyboard": [[{"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"}]]}
             if wait_id:
-                await edit_message_text(chat_id, wait_id, err_msg, parse_mode="HTML", reply_markup={"inline_keyboard": [[{"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"}]]})
+                await edit_message_text(chat_id, wait_id, err_msg, parse_mode="HTML", reply_markup=exit_kb)
+                sess["last_btn_msg_id"] = wait_id
             else:
-                await send_message(chat_id, err_msg, parse_mode="HTML", reply_to_message_id=msg_id)
+                er = await send_message(chat_id, err_msg, parse_mode="HTML", reply_markup=exit_kb, reply_to_message_id=msg_id)
+                if er and er.get("ok"):
+                    sess["last_btn_msg_id"] = er["result"]["message_id"]
             return True
 
         sess["history"].append({"role": "user", "content": user_prompt})
@@ -1152,33 +1317,33 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
             sess["history"] = sess["history"][-20:]
         last_ai_replies[user_id] = reply_text
 
-        reply_kb = {
-            "inline_keyboard": [
-                [
-                    {"text": "🔊 Listen Voice", "callback_data": "ais_ai_listen", "style": "success"},
-                    {"text": "🧹 Clear Memory", "callback_data": "ais_ai_clear", "style": "primary"},
-                ],
-                [
-                    {"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"},
-                ],
-            ]
-        }
+        extracted_codes = _extract_code_blocks(reply_text)
+        last_ai_codes[user_id] = extracted_codes
+        reply_kb = _build_ai_reply_kb(user_id, extracted_codes)
 
         md_chunks = _split_markdown_chunks(reply_text, limit=3200)
+        latest_btn_id = None
         for idx, chunk in enumerate(md_chunks):
             is_last = idx == len(md_chunks) - 1
-            header = f"<blockquote>🤖 <b>NexusMeta AI</b> • <code>{engine_used}</code></blockquote>\n" if idx == 0 else ""
+            header = "<blockquote>🤖 <b>NexusMeta AI</b></blockquote>\n" if idx == 0 else ""
             formatted = header + md_to_tg_html(chunk)
             kb = reply_kb if is_last else None
 
             if idx == 0 and wait_id:
                 res = await edit_message_text(chat_id, wait_id, formatted, parse_mode="HTML", reply_markup=kb)
                 if not res or not res.get("ok"):
-                    await edit_message_text(chat_id, wait_id, f"NexusMeta AI ({engine_used}):\n\n{chunk[:3800]}", parse_mode="", reply_markup=kb)
+                    res = await edit_message_text(chat_id, wait_id, f"NexusMeta AI:\n\n{chunk[:3800]}", parse_mode="", reply_markup=kb)
+                if is_last:
+                    latest_btn_id = wait_id
             else:
                 res = await send_message(chat_id, formatted, parse_mode="HTML", reply_markup=kb, reply_to_message_id=msg_id)
                 if not res or not res.get("ok"):
-                    await send_message(chat_id, chunk[:3800], parse_mode="", reply_markup=kb, reply_to_message_id=msg_id)
+                    res = await send_message(chat_id, chunk[:3800], parse_mode="", reply_markup=kb, reply_to_message_id=msg_id)
+                if is_last and res and res.get("ok"):
+                    latest_btn_id = res["result"]["message_id"]
+
+        if latest_btn_id:
+            sess["last_btn_msg_id"] = latest_btn_id
 
         if sess.get("voice"):
             clean_txt = re.sub(r"```[\s\S]*?```", " code snippet ", reply_text)
