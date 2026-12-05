@@ -52,6 +52,7 @@ ai_threads_cache = {}
 tts_sessions = {}
 tr_sessions = {}
 gif_sessions = {}
+last_tr_texts = {}
 
 MAX_SAVED_THREADS = 3
 
@@ -78,10 +79,10 @@ TTS_LANGS = {
             {"id": "bd_4", "label": "🎙️ Deep Heavy", "voice": "bn-BD-PradeepNeural", "rate": "-10%", "pitch": "-16Hz", "style": "primary"},
             {"id": "bd_5", "label": "🧸 Sweet Pitch", "voice": "bn-BD-NabanitaNeural", "rate": "+5%", "pitch": "+18Hz", "style": "success"},
             {"id": "bd_6", "label": "🌙 Calm Story", "voice": "bn-BD-PradeepNeural", "rate": "-18%", "pitch": "-6Hz", "style": "success"},
-            {"id": "bd_7", "label": "⚡ Fast Energetic", "voice": "bn-BD-NabanitaNeural", "rate": "+22%", "pitch": "+6Hz", "style": "primary"},
+            {"id": "bd_7", "label": "⚡ Fast Energy", "voice": "bn-BD-NabanitaNeural", "rate": "+22%", "pitch": "+6Hz", "style": "primary"},
             {"id": "bd_8", "label": "📻 News Anchor", "voice": "bn-IN-BashkarNeural", "rate": "+4%", "pitch": "-4Hz", "style": "primary"},
-            {"id": "bd_9", "label": "🎭 Dramatic Tone", "voice": "bn-BD-PradeepNeural", "rate": "-6%", "pitch": "-10Hz", "style": "success"},
-            {"id": "bd_10", "label": "✨ Clear Studio", "voice": "bn-BD-NabanitaNeural", "rate": "-4%", "pitch": "+3Hz", "style": "success"},
+            {"id": "bd_9", "label": "🎭 Dramatic", "voice": "bn-BD-PradeepNeural", "rate": "-6%", "pitch": "-10Hz", "style": "success"},
+            {"id": "bd_10", "label": "✨ Studio Clear", "voice": "bn-BD-NabanitaNeural", "rate": "-4%", "pitch": "+3Hz", "style": "success"},
         ],
     },
     "en": {
@@ -92,13 +93,13 @@ TTS_LANGS = {
             {"id": "en_1", "label": "👩 US Girl", "voice": "en-US-JennyNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "en_2", "label": "👨 US Boy", "voice": "en-US-AndrewMultilingualNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "en_3", "label": "🇬🇧 UK Girl", "voice": "en-GB-SoniaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
-            {"id": "en_4", "label": "🇬🇧 UK Gentleman", "voice": "en-GB-RyanNeural", "rate": "+0%", "pitch": "-4Hz", "style": "primary"},
+            {"id": "en_4", "label": "🇬🇧 UK Boy", "voice": "en-GB-RyanNeural", "rate": "+0%", "pitch": "-4Hz", "style": "primary"},
             {"id": "en_5", "label": "🎙️ Deep Heavy", "voice": "en-US-AndrewMultilingualNeural", "rate": "-10%", "pitch": "-16Hz", "style": "primary"},
             {"id": "en_6", "label": "🌙 Calm Story", "voice": "en-US-AriaNeural", "rate": "-14%", "pitch": "-4Hz", "style": "success"},
             {"id": "en_7", "label": "⚡ Fast Energy", "voice": "en-US-JennyNeural", "rate": "+24%", "pitch": "+6Hz", "style": "primary"},
-            {"id": "en_8", "label": "🧸 Sweet Cheerful", "voice": "en-US-AnaNeural", "rate": "+4%", "pitch": "+12Hz", "style": "success"},
+            {"id": "en_8", "label": "🧸 Cheerful", "voice": "en-US-AnaNeural", "rate": "+4%", "pitch": "+12Hz", "style": "success"},
             {"id": "en_9", "label": "📻 Podcast Host", "voice": "en-US-GuyNeural", "rate": "+2%", "pitch": "-6Hz", "style": "primary"},
-            {"id": "en_10", "label": "🇦🇺 Aussie Natural", "voice": "en-AU-NatashaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "en_10", "label": "🇦🇺 Aussie", "voice": "en-AU-NatashaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
         ],
     },
     "hi": {
@@ -113,7 +114,7 @@ TTS_LANGS = {
             {"id": "hi_5", "label": "🌙 Calm Story", "voice": "hi-IN-MadhurNeural", "rate": "-16%", "pitch": "-6Hz", "style": "success"},
             {"id": "hi_6", "label": "⚡ Fast Energy", "voice": "hi-IN-SwaraNeural", "rate": "+22%", "pitch": "+5Hz", "style": "primary"},
             {"id": "hi_7", "label": "📻 News Clear", "voice": "hi-IN-MadhurNeural", "rate": "+4%", "pitch": "-2Hz", "style": "success"},
-            {"id": "hi_8", "label": "🌸 Soft Natural", "voice": "hi-IN-SwaraNeural", "rate": "-5%", "pitch": "+4Hz", "style": "success"},
+            {"id": "hi_8", "label": "🌸 Soft Tone", "voice": "hi-IN-SwaraNeural", "rate": "-5%", "pitch": "+4Hz", "style": "success"},
         ],
     },
     "ar": {
@@ -123,8 +124,8 @@ TTS_LANGS = {
         "voices": [
             {"id": "ar_1", "label": "👩 Arabic Girl", "voice": "ar-SA-ZariyahNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "ar_2", "label": "👨 Arabic Boy", "voice": "ar-SA-HamedNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "ar_3", "label": "🇪🇬 Egyptian Girl", "voice": "ar-EG-SalmaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
-            {"id": "ar_4", "label": "🇪🇬 Egyptian Boy", "voice": "ar-EG-ShakirNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ar_3", "label": "🇪🇬 Egypt Girl", "voice": "ar-EG-SalmaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "ar_4", "label": "🇪🇬 Egypt Boy", "voice": "ar-EG-ShakirNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "ar_5", "label": "🎙️ Deep Heavy", "voice": "ar-SA-HamedNeural", "rate": "-10%", "pitch": "-14Hz", "style": "primary"},
             {"id": "ar_6", "label": "🌙 Calm Story", "voice": "ar-SA-ZariyahNeural", "rate": "-14%", "pitch": "-6Hz", "style": "success"},
             {"id": "ar_7", "label": "⚡ Fast Clear", "voice": "ar-SA-ZariyahNeural", "rate": "+20%", "pitch": "+4Hz", "style": "primary"},
@@ -149,7 +150,7 @@ TTS_LANGS = {
         "voices": [
             {"id": "es_1", "label": "👩 Spanish Girl", "voice": "es-ES-ElviraNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "es_2", "label": "👨 Spanish Boy", "voice": "es-ES-AlvaroNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "es_3", "label": "🇲🇽 Mexican Girl", "voice": "es-MX-DaliaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "es_3", "label": "🇲🇽 Mexico Girl", "voice": "es-MX-DaliaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
             {"id": "es_4", "label": "🎙️ Deep Host", "voice": "es-ES-AlvaroNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
         ],
     },
@@ -180,8 +181,8 @@ TTS_LANGS = {
         "name": "Japanese",
         "fallback": "ja",
         "voices": [
-            {"id": "ja_1", "label": "👩 Japanese Girl", "voice": "ja-JP-NanamiNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "ja_2", "label": "👨 Japanese Boy", "voice": "ja-JP-KeitaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ja_1", "label": "👩 Japan Girl", "voice": "ja-JP-NanamiNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ja_2", "label": "👨 Japan Boy", "voice": "ja-JP-KeitaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
             {"id": "ja_3", "label": "🧸 Sweet Anime", "voice": "ja-JP-NanamiNeural", "rate": "+6%", "pitch": "+14Hz", "style": "success"},
             {"id": "ja_4", "label": "🎙️ Deep Voice", "voice": "ja-JP-KeitaNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
         ],
@@ -207,8 +208,22 @@ TR_LANGS = [
     ("ur", "🇵🇰 Urdu"),
     ("es", "🇪🇸 Spanish"),
     ("fr", "🇫🇷 French"),
+    ("de", "🇩🇪 German"),
     ("ja", "🇯🇵 Japanese"),
+    ("ko", "🇰🇷 Korean"),
+    ("pt", "🇵🇹 Portuguese"),
+    ("ru", "🇷🇺 Russian"),
+    ("it", "🇮🇹 Italian"),
+    ("tr", "🇹🇷 Turkish"),
+    ("id", "🇮🇩 Indonesian"),
+    ("th", "🇹🇭 Thai"),
+    ("vi", "🇻🇳 Vietnamese"),
+    ("zh-CN", "🇨🇳 Chinese"),
+    ("fa", "🇮🇷 Persian"),
+    ("ms", "🇲🇾 Malay"),
 ]
+
+TR_NAME_MAP = {code: label for code, label in TR_LANGS}
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -651,7 +666,7 @@ def _tts_main_lang_markup() -> dict:
                 {"text": "🇸🇦 Arabic", "callback_data": "ais_tts_lang:ar", "style": "primary"},
             ],
             [
-                {"text": "🌐 See More Languages", "callback_data": "ais_tts_all_langs", "style": "primary"},
+                {"text": "🌐 See More", "callback_data": "ais_tts_all_langs", "style": "primary"},
             ],
             [
                 {"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"},
@@ -694,9 +709,9 @@ def _tts_styles_markup(lang_code: str, page: int = 0) -> dict:
 
     if len(voices) > per_page:
         if start + per_page < len(voices):
-            rows.append([{"text": "✨ See More Styles", "callback_data": f"ais_tts_vpage:{lang_code}:{page + 1}", "style": "primary"}])
+            rows.append([{"text": "✨ More Styles", "callback_data": f"ais_tts_vpage:{lang_code}:{page + 1}", "style": "primary"}])
         else:
-            rows.append([{"text": "✨ Previous Styles", "callback_data": f"ais_tts_vpage:{lang_code}:0", "style": "primary"}])
+            rows.append([{"text": "✨ Prev Styles", "callback_data": f"ais_tts_vpage:{lang_code}:0", "style": "primary"}])
 
     rows.append([{"text": "🔙 Back", "callback_data": "ais_tts_home", "style": "primary"}])
     rows.append([{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}])
@@ -716,7 +731,7 @@ def _tts_audio_done_markup() -> dict:
     return {
         "inline_keyboard": [
             [{"text": "🔙 Back", "callback_data": "ais_tts_restart", "style": "primary"}],
-            [{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}],
+            [{"text": "❌ Cancel", "callback_data": "ais_tts_voice_cancel", "style": "danger"}],
         ]
     }
 
@@ -735,24 +750,80 @@ def _ai_three_buttons() -> dict:
     }
 
 
-def _tr_lang_markup(prefix: str = "ais_tr_lang") -> dict:
+def _tr_main_markup() -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🇧🇩 Bangla", "callback_data": "ais_tr_lang:bn", "style": "success"},
+                {"text": "🇺🇸 English", "callback_data": "ais_tr_lang:en", "style": "primary"},
+            ],
+            [
+                {"text": "🇮🇳 Hindi", "callback_data": "ais_tr_lang:hi", "style": "primary"},
+                {"text": "🇸🇦 Arabic", "callback_data": "ais_tr_lang:ar", "style": "primary"},
+            ],
+            [
+                {"text": "🌐 More Languages", "callback_data": "ais_tr_more:0", "style": "primary"},
+            ],
+            [
+                {"text": "❌ Cancel", "callback_data": "ais_tr_cancel", "style": "danger"},
+            ],
+        ]
+    }
+
+
+def _tr_more_markup(page: int = 0) -> dict:
+    per_page = 10
+    start = page * per_page
+    subset = TR_LANGS[start : start + per_page]
     rows = []
     cur = []
-    for code, label in TR_LANGS:
-        cur.append(
-            {
-                "text": label,
-                "callback_data": f"{prefix}:{code}",
-                "style": "success" if code in ("bn", "en") else "primary",
-            }
-        )
+    for code, label in subset:
+        cur.append({"text": label, "callback_data": f"ais_tr_lang:{code}", "style": "success" if code in ("bn", "en") else "primary"})
         if len(cur) == 2:
             rows.append(cur)
             cur = []
     if cur:
         rows.append(cur)
+
+    if page == 0:
+        rows.append(
+            [
+                {"text": "🔙 Back", "callback_data": "ais_tr_home", "style": "primary"},
+                {"text": "➡️ Next", "callback_data": "ais_tr_more:1", "style": "primary"},
+            ]
+        )
+    else:
+        rows.append(
+            [
+                {"text": "⬅️ Prev", "callback_data": "ais_tr_more:0", "style": "primary"},
+                {"text": "🔙 Back", "callback_data": "ais_tr_home", "style": "primary"},
+            ]
+        )
     rows.append([{"text": "❌ Cancel", "callback_data": "ais_tr_cancel", "style": "danger"}])
     return {"inline_keyboard": rows}
+
+
+def _tr_ready_markup() -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "🔙 Back", "callback_data": "ais_tr_home_new", "style": "primary"}],
+            [{"text": "❌ Cancel", "callback_data": "ais_tr_cancel", "style": "danger"}],
+        ]
+    }
+
+
+def _tr_result_markup(translated: str) -> dict:
+    if len(translated) <= 256:
+        copy_btn = {"text": "Copy", "copy_text": {"text": translated}, "style": "success"}
+    else:
+        copy_btn = {"text": "Copy", "callback_data": "ais_tr_copy", "style": "success"}
+    return {
+        "inline_keyboard": [
+            [copy_btn],
+            [{"text": "🔄 Change Language", "callback_data": "ais_tr_change", "style": "primary"}],
+            [{"text": "❌ Cancel", "callback_data": "ais_tr_res_cancel", "style": "danger"}],
+        ]
+    }
 
 
 async def start_tts_studio(chat_id: int, msg_id: int, user_id: int):
@@ -767,17 +838,19 @@ async def start_tts_studio(chat_id: int, msg_id: int, user_id: int):
         if not u["is_admin"]:
             limit_line = f"\n📊 Daily Audio Quota: <code>{u['tts_used']}/{u['tts_limit']}</code>"
 
-    await send_message(
+    res = await send_message(
         chat_id,
         (
             f"<blockquote>🎙️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n"
-            f"<blockquote>Supports 10+ languages &amp; auto-understands any text you send.{limit_line}\n\n"
-            f"👇 Select a language below:</blockquote>"
+            f"<blockquote>Supports 10+ languages &amp; auto-translates text cleanly.{limit_line}\n\n"
+            f"👇 Select your output voice language below:</blockquote>"
         ),
         parse_mode="HTML",
         reply_markup=_tts_main_lang_markup(),
         reply_to_message_id=msg_id,
     )
+    if res and res.get("ok"):
+        tts_sessions[user_id] = {"lang": "", "style_idx": 0, "prompt_msg_id": res["result"]["message_id"]}
 
 
 async def start_ai_chat(chat_id: int, msg_id: int, user_id: int):
@@ -828,7 +901,7 @@ async def start_tr_studio(chat_id: int, msg_id: int, user_id: int, text: str, re
     if is_lang_token and (len(tokens) >= 3 or r_text):
         target_lang = tokens[1].lower()
         source_text = tokens[2].strip() if len(tokens) > 2 else r_text
-        await _send_translation_result(chat_id, msg_id, source_text, target_lang)
+        await _send_translation_result(chat_id, msg_id, user_id, source_text, target_lang, interactive=False)
         return
 
     inline_text = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
@@ -839,58 +912,57 @@ async def start_tr_studio(chat_id: int, msg_id: int, user_id: int, text: str, re
     gif_sessions.pop(user_id, None)
 
     if pending_text:
-        tr_sessions[user_id] = {"target_lang": "", "pending_text": pending_text[:3000]}
-        await send_message(
-            chat_id,
-            (
-                f"<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n"
-                f"<blockquote>📝 <i>{html.escape(pending_text[:120])}</i>\n\n"
-                f"Select target language below:</blockquote>"
-            ),
-            parse_mode="HTML",
-            reply_markup=_tr_lang_markup("ais_tr_lang"),
-            reply_to_message_id=msg_id,
+        prompt = (
+            f"<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n"
+            f"<blockquote>📝 <i>{html.escape(pending_text[:120])}</i>\n\n"
+            f"Select target language to translate now:</blockquote>"
         )
     else:
-        tr_sessions[user_id] = {"target_lang": "", "pending_text": ""}
-        await send_message(
-            chat_id,
-            (
-                f"<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n"
-                f"<blockquote>Select target language below, then send any text to translate:</blockquote>"
-            ),
-            parse_mode="HTML",
-            reply_markup=_tr_lang_markup("ais_tr_lang"),
-            reply_to_message_id=msg_id,
+        prompt = (
+            f"<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n"
+            f"<blockquote>Select target language from below (20+ supported):</blockquote>"
         )
 
+    res = await send_message(
+        chat_id,
+        prompt,
+        parse_mode="HTML",
+        reply_markup=_tr_main_markup(),
+        reply_to_message_id=msg_id,
+    )
+    tr_sessions[user_id] = {
+        "target_lang": "",
+        "pending_text": pending_text[:3000],
+        "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+        "last_btn_msg_id": None,
+    }
 
-async def _send_translation_result(chat_id: int, msg_id: int, source_text: str, target_lang: str, interactive: bool = False):
+
+async def _send_translation_result(chat_id: int, msg_id: int, user_id: int, source_text: str, target_lang: str, interactive: bool = False):
     await send_chat_action(chat_id, "typing")
     translated, src_lang = await translate_text_pro(source_text[:3000], target_lang)
     if translated:
-        kb_rows = []
-        if len(translated) <= 256:
-            kb_rows.append([{"text": "📋 Copy Translation", "copy_text": {"text": translated}, "style": "success"}])
+        last_tr_texts[user_id] = translated
         if interactive:
-            kb_rows.append(
-                [
-                    {"text": "🔄 Switch Language", "callback_data": "ais_tr_home", "style": "primary"},
-                    {"text": "❌ Cancel", "callback_data": "ais_tr_cancel", "style": "danger"},
-                ]
-            )
+            kb = _tr_result_markup(translated)
         else:
-            kb_rows.append([config.CLOSE_BUTTON])
-        await send_message(
+            if len(translated) <= 256:
+                kb = {"inline_keyboard": [[{"text": "Copy", "copy_text": {"text": translated}, "style": "success"}], [config.CLOSE_BUTTON]]}
+            else:
+                kb = {"inline_keyboard": [[{"text": "Copy", "callback_data": "ais_tr_copy", "style": "success"}], [config.CLOSE_BUTTON]]}
+
+        res = await send_message(
             chat_id,
             (
                 f"<blockquote>🌐 <b>Translation ({html.escape(str(src_lang))} → {html.escape(target_lang)})</b></blockquote>\n"
                 f"<blockquote>{html.escape(translated)}</blockquote>"
             ),
             parse_mode="HTML",
-            reply_markup={"inline_keyboard": kb_rows},
+            reply_markup=kb,
             reply_to_message_id=msg_id,
         )
+        if interactive and user_id in tr_sessions and res and res.get("ok"):
+            tr_sessions[user_id]["last_btn_msg_id"] = res["result"]["message_id"]
     else:
         await send_message(
             chat_id,
@@ -902,11 +974,19 @@ async def _send_translation_result(chat_id: int, msg_id: int, source_text: str, 
 
 
 async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
+    old_sess = gif_sessions.get(user_id)
+    if old_sess and old_sess.get("prompt_msg_id"):
+        try:
+            await delete_message(chat_id, old_sess["prompt_msg_id"])
+        except Exception:
+            pass
+
     target_m = msg if (msg.get("video") or msg.get("animation")) else (msg.get("reply_to_message") or {})
     v_obj = target_m.get("video") or target_m.get("animation")
     if v_obj and v_obj.get("file_id"):
         fsize = v_obj.get("file_size") or 0
         if fsize > 20 * 1024 * 1024:
+            gif_sessions.pop(user_id, None)
             await send_message(
                 chat_id,
                 "<blockquote>⚠️ <b>Video Too Large!</b></blockquote>\n<blockquote>Telegram allows bots to process videos up to <b>20 MB</b>. Please send a smaller clip.</blockquote>",
@@ -915,27 +995,30 @@ async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
                 reply_to_message_id=msg_id,
             )
             return
-        gif_sessions[user_id] = {"file_id": v_obj["file_id"], "duration": v_obj.get("duration") or 0}
-        await send_message(
+        res = await send_message(
             chat_id,
             (
                 f"<blockquote>🎞️ <b>HD Video to GIF Studio</b></blockquote>\n"
-                f"<blockquote>Choose output format below:</blockquote>"
+                f"<blockquote>Select your preferred GIF output format below:</blockquote>"
             ),
             parse_mode="HTML",
             reply_markup={
                 "inline_keyboard": [
-                    [{"text": "🎬 HD Animation (MP4 720p/1080p)", "callback_data": "ais_gif_go:mp4", "style": "success"}],
-                    [{"text": "🖼️ Classic .GIF (High Color)", "callback_data": "ais_gif_go:gif", "style": "primary"}],
+                    [{"text": "🎬 HD Animation", "callback_data": "ais_gif_go:mp4", "style": "success"}],
+                    [{"text": "🖼️ Classic GIF", "callback_data": "ais_gif_go:gif", "style": "primary"}],
                     [{"text": "❌ Cancel", "callback_data": "ais_gif_cancel", "style": "danger"}],
                 ]
             },
             reply_to_message_id=msg_id,
         )
+        gif_sessions[user_id] = {
+            "file_id": v_obj["file_id"],
+            "duration": v_obj.get("duration") or 0,
+            "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+        }
         return
 
-    gif_sessions[user_id] = {"awaiting_video": True}
-    await send_message(
+    res = await send_message(
         chat_id,
         (
             f"<blockquote>🎞️ <b>HD Video to GIF Mode</b></blockquote>\n"
@@ -945,6 +1028,10 @@ async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
         reply_markup={"inline_keyboard": [[{"text": "❌ Cancel", "callback_data": "ais_gif_cancel", "style": "danger"}]]},
         reply_to_message_id=msg_id,
     )
+    gif_sessions[user_id] = {
+        "awaiting_video": True,
+        "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+    }
 
 
 def _convert_video_sync(video_bytes: bytes, mode: str) -> tuple:
@@ -967,12 +1054,14 @@ def _convert_video_sync(video_bytes: bytes, mode: str) -> tuple:
             cmd = [
                 ffmpeg_exe,
                 "-y",
+                "-threads",
+                "2",
                 "-t",
-                "12",
+                "10",
                 "-i",
                 in_path,
                 "-vf",
-                "fps=15,scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+                "fps=12,scale='min(540,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
                 "-loop",
                 "0",
                 out_path,
@@ -981,6 +1070,8 @@ def _convert_video_sync(video_bytes: bytes, mode: str) -> tuple:
             cmd = [
                 ffmpeg_exe,
                 "-y",
+                "-threads",
+                "2",
                 "-t",
                 "20",
                 "-i",
@@ -1000,16 +1091,18 @@ def _convert_video_sync(video_bytes: bytes, mode: str) -> tuple:
                 "+faststart",
                 out_path,
             ]
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=75)
         if proc.returncode != 0 or not os.path.exists(out_path):
-            return b"", "Video format unsupported or corrupted."
+            return b"", "Video format unsupported or conversion failed."
         out_size = os.path.getsize(out_path)
+        if out_size <= 0:
+            return b"", "Generated GIF file was empty."
         if out_size > config.MAX_UPLOAD_BYTES:
-            return b"", f"Output size ({out_size // (1024 * 1024)}MB) exceeds {config.MAX_UPLOAD_MB}MB limit. Use HD Animation (MP4) or a shorter clip."
+            return b"", f"Output size ({out_size // (1024 * 1024)}MB) exceeds {config.MAX_UPLOAD_MB}MB limit. Choose HD Animation or a shorter clip."
         with open(out_path, "rb") as f:
             return f.read(), ""
     except subprocess.TimeoutExpired:
-        return b"", "Conversion timed out. Please send a shorter clip."
+        return b"", "Conversion took too long. Try HD Animation or send a shorter clip (under 10s)."
     except Exception:
         return b"", "Unexpected error during video conversion."
     finally:
@@ -1027,16 +1120,37 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
     if data == "ais_tts_cancel":
         tts_sessions.pop(user_id, None)
         await answer_callback_query(cq["id"], "❌ Voice Studio Closed", show_alert=False)
-        await delete_message(chat_id, msg_id)
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        await send_message(
+            chat_id,
+            "<blockquote>👋 <b>Exited NexusMeta-AI Voice Studio.</b>\nSend <code>/tts</code> anytime to start again!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
+        return True
+
+    if data == "ais_tts_voice_cancel":
+        tts_sessions.pop(user_id, None)
+        await answer_callback_query(cq["id"], "❌ Voice Studio Closed", show_alert=False)
+        await _hide_buttons(chat_id, msg_id)
+        await send_message(
+            chat_id,
+            "<blockquote>👋 <b>Exited NexusMeta-AI Voice Studio.</b>\nSend <code>/tts</code> anytime to start again!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
         return True
 
     if data == "ais_tts_home":
-        tts_sessions.pop(user_id, None)
+        tts_sessions[user_id] = {"lang": "", "style_idx": 0, "prompt_msg_id": msg_id}
         await answer_callback_query(cq["id"], "", show_alert=False)
         await edit_message_text(
             chat_id,
             msg_id,
-            "<blockquote>🎙️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n<blockquote>Select a language below:</blockquote>",
+            "<blockquote>🎙️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n<blockquote>Select your output voice language below:</blockquote>",
             parse_mode="HTML",
             reply_markup=_tts_main_lang_markup(),
         )
@@ -1054,7 +1168,7 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         await edit_message_text(
             chat_id,
             msg_id,
-            "<blockquote>🌐 <b>All Supported Languages (10)</b></blockquote>\n<blockquote>Choose any language below:</blockquote>",
+            "<blockquote>🌐 <b>All Voice Languages (10)</b></blockquote>\n<blockquote>Choose any language below:</blockquote>",
             parse_mode="HTML",
             reply_markup=_tts_all_langs_markup(),
         )
@@ -1066,13 +1180,17 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             return True
         cfg = TTS_LANGS[lang_code]
         await answer_callback_query(cq["id"], f"✅ {cfg['name']}", show_alert=False)
-        await delete_message(chat_id, msg_id)
-        await send_message(
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        res = await send_message(
             chat_id,
             f"<blockquote>🎙️ <b>{cfg['label']} • Choose Voice Style</b></blockquote>\n<blockquote>Select your favorite AI voice style below:</blockquote>",
             parse_mode="HTML",
             reply_markup=_tts_styles_markup(lang_code, page=0),
         )
+        tts_sessions[user_id] = {"lang": "", "style_idx": 0, "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None}
         return True
 
     if data.startswith("ais_tts_styles:"):
@@ -1080,7 +1198,6 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         if lang_code not in TTS_LANGS:
             return True
         cfg = TTS_LANGS[lang_code]
-        tts_sessions.pop(user_id, None)
         await answer_callback_query(cq["id"], "", show_alert=False)
         await edit_message_text(
             chat_id,
@@ -1089,6 +1206,7 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             parse_mode="HTML",
             reply_markup=_tts_styles_markup(lang_code, page=0),
         )
+        tts_sessions[user_id] = {"lang": "", "style_idx": 0, "prompt_msg_id": msg_id}
         return True
 
     if data.startswith("ais_tts_vpage:"):
@@ -1119,20 +1237,28 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
                 v_idx = idx
                 v_obj = v
                 break
-        tts_sessions[user_id] = {"lang": lang_code, "style_idx": v_idx, "voice_label": v_obj["label"]}
         await answer_callback_query(cq["id"], f"🎭 {v_obj['label']}", show_alert=False)
-        await delete_message(chat_id, msg_id)
-        await send_message(
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        res = await send_message(
             chat_id,
             (
                 f"<blockquote>🎙️ <b>NexusMeta-AI Voice Ready</b></blockquote>\n"
                 f"<blockquote>┌─ 🌐 Language: <code>{cfg['name']}</code>\n"
                 f"├─ 🎭 Style: <code>{html.escape(v_obj['label'])}</code>\n"
-                f"└─ ✍️ Send text in any language to generate audio!</blockquote>"
+                f"└─ ✍️ Send any text now to generate audio!</blockquote>"
             ),
             parse_mode="HTML",
             reply_markup=_tts_ready_markup(lang_code),
         )
+        tts_sessions[user_id] = {
+            "lang": lang_code,
+            "style_idx": v_idx,
+            "voice_label": v_obj["label"],
+            "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+        }
         return True
 
     if data == "ais_ai_exit":
@@ -1154,7 +1280,7 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         await answer_callback_query(cq["id"], "", show_alert=False)
         rows = []
         for idx, t in enumerate(threads):
-            rows.append([{"text": f"💬 {idx + 1}. {t['title'][:32]}", "callback_data": f"ais_ai_open:{idx}", "style": "primary"}])
+            rows.append([{"text": f"💬 {idx + 1}. {t['title'][:28]}", "callback_data": f"ais_ai_open:{idx}", "style": "primary"}])
         rows.append([{"text": "➕ Start New Prompt", "callback_data": "ais_ai_new", "style": "success"}])
         rows.append([{"text": "🔙 Back", "callback_data": "ais_ai_back_panel", "style": "danger"}])
 
@@ -1247,7 +1373,7 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             parse_mode="HTML",
             reply_markup={
                 "inline_keyboard": [
-                    [{"text": "✅ Confirm Clear Memory", "callback_data": "ais_ai_clear_ok", "style": "danger"}],
+                    [{"text": "✅ Confirm Clear", "callback_data": "ais_ai_clear_ok", "style": "danger"}],
                     [{"text": "🔙 Cancel", "callback_data": "ais_ai_back_panel", "style": "primary"}],
                 ]
             },
@@ -1273,56 +1399,154 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
     if data == "ais_tr_cancel":
         tr_sessions.pop(user_id, None)
         await answer_callback_query(cq["id"], "❌ Translator Closed", show_alert=False)
-        await delete_message(chat_id, msg_id)
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        await send_message(
+            chat_id,
+            "<blockquote>👋 <b>Exited NexusMeta AI Translator.</b>\nSend <code>/tr</code> anytime to start again!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
+        return True
+
+    if data == "ais_tr_res_cancel":
+        sess = tr_sessions.pop(user_id, None)
+        await answer_callback_query(cq["id"], "❌ Translator Closed", show_alert=False)
+        await _hide_buttons(chat_id, msg_id)
+        if sess and sess.get("last_btn_msg_id") and sess["last_btn_msg_id"] != msg_id:
+            await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+        await send_message(
+            chat_id,
+            "<blockquote>👋 <b>Exited NexusMeta AI Translator.</b>\nSend <code>/tr</code> anytime to start again!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
+        return True
+
+    if data == "ais_tr_copy":
+        txt = last_tr_texts.get(user_id) or ""
+        if not txt:
+            await answer_callback_query(cq["id"], "⚠️ Translation expired.", show_alert=True)
+            return True
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await send_message(
+            chat_id,
+            f"<code>{html.escape(txt[:3900])}</code>",
+            parse_mode="HTML",
+            reply_to_message_id=msg_id,
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
         return True
 
     if data == "ais_tr_home":
-        tr_sessions[user_id] = {"target_lang": "", "pending_text": ""}
+        sess = tr_sessions.setdefault(user_id, {"target_lang": "", "pending_text": "", "prompt_msg_id": msg_id, "last_btn_msg_id": None})
+        sess["target_lang"] = ""
+        sess["prompt_msg_id"] = msg_id
         await answer_callback_query(cq["id"], "", show_alert=False)
         await edit_message_text(
             chat_id,
             msg_id,
-            "<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n<blockquote>Select target language below:</blockquote>",
+            "<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n<blockquote>Select target language from below (20+ supported):</blockquote>",
             parse_mode="HTML",
-            reply_markup=_tr_lang_markup("ais_tr_lang"),
+            reply_markup=_tr_main_markup(),
+        )
+        return True
+
+    if data == "ais_tr_home_new":
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
+        res = await send_message(
+            chat_id,
+            "<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n<blockquote>Select target language from below (20+ supported):</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tr_main_markup(),
+        )
+        tr_sessions[user_id] = {
+            "target_lang": "",
+            "pending_text": "",
+            "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+            "last_btn_msg_id": None,
+        }
+        return True
+
+    if data == "ais_tr_change":
+        sess = tr_sessions.get(user_id) or {}
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await _hide_buttons(chat_id, msg_id)
+        if sess.get("last_btn_msg_id") and sess["last_btn_msg_id"] != msg_id:
+            await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+        res = await send_message(
+            chat_id,
+            "<blockquote>🌐 <b>NexusMeta AI Translator</b></blockquote>\n<blockquote>Select new target language below:</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tr_main_markup(),
+        )
+        tr_sessions[user_id] = {
+            "target_lang": "",
+            "pending_text": "",
+            "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+            "last_btn_msg_id": None,
+        }
+        return True
+
+    if data.startswith("ais_tr_more:"):
+        p_str = data.split(":", 1)[1]
+        page = 1 if p_str == "1" else 0
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            f"<blockquote>🌐 <b>All Supported Languages ({page + 1}/2)</b></blockquote>\n<blockquote>Choose any of the 20 languages below:</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tr_more_markup(page=page),
         )
         return True
 
     if data.startswith("ais_tr_lang:"):
         lang_code = data.split(":", 1)[1]
-        sess = tr_sessions.get(user_id) or {"target_lang": "", "pending_text": ""}
+        sess = tr_sessions.get(user_id) or {"target_lang": "", "pending_text": "", "prompt_msg_id": None, "last_btn_msg_id": None}
         pending = sess.get("pending_text") or ""
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
         if pending:
             tr_sessions.pop(user_id, None)
             await answer_callback_query(cq["id"], "🌐 Translating...", show_alert=False)
-            await delete_message(chat_id, msg_id)
-            await _send_translation_result(chat_id, msg_id, pending, lang_code, interactive=False)
+            await _send_translation_result(chat_id, msg_id, user_id, pending, lang_code, interactive=False)
             return True
-        tr_sessions[user_id] = {"target_lang": lang_code, "pending_text": ""}
-        await answer_callback_query(cq["id"], f"✅ Target: {lang_code}", show_alert=False)
-        await edit_message_text(
+
+        lang_label = TR_NAME_MAP.get(lang_code, lang_code.upper())
+        await answer_callback_query(cq["id"], f"✅ {lang_label}", show_alert=False)
+        res = await send_message(
             chat_id,
-            msg_id,
             (
-                f"<blockquote>🌐 <b>Translator Active ({html.escape(lang_code.upper())})</b></blockquote>\n"
-                f"<blockquote>Send any text now and I will translate it into <code>{html.escape(lang_code)}</code>!</blockquote>"
+                f"<blockquote>🌐 <b>Translator Ready • {html.escape(lang_label)}</b></blockquote>\n"
+                f"<blockquote>✍️ Send any text now and I will translate it into <b>{html.escape(lang_label)}</b>!</blockquote>"
             ),
             parse_mode="HTML",
-            reply_markup={
-                "inline_keyboard": [
-                    [
-                        {"text": "🔄 Switch Language", "callback_data": "ais_tr_home", "style": "primary"},
-                        {"text": "❌ Cancel", "callback_data": "ais_tr_cancel", "style": "danger"},
-                    ]
-                ]
-            },
+            reply_markup=_tr_ready_markup(),
         )
+        tr_sessions[user_id] = {
+            "target_lang": lang_code,
+            "pending_text": "",
+            "prompt_msg_id": res["result"]["message_id"] if (res and res.get("ok")) else None,
+            "last_btn_msg_id": sess.get("last_btn_msg_id"),
+        }
         return True
 
     if data == "ais_gif_cancel":
         gif_sessions.pop(user_id, None)
         await answer_callback_query(cq["id"], "❌ Cancelled", show_alert=False)
-        await delete_message(chat_id, msg_id)
+        try:
+            await delete_message(chat_id, msg_id)
+        except Exception:
+            pass
         return True
 
     if data.startswith("ais_gif_go:"):
@@ -1341,12 +1565,12 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             i = 0
             while not stop_anim.is_set():
                 try:
-                    await asyncio.wait_for(stop_anim.wait(), timeout=1.2)
+                    await asyncio.wait_for(stop_anim.wait(), timeout=1.1)
                     break
                 except asyncio.TimeoutError:
                     i += 1
                     if stage["pct"] < 85 and stage["label"].startswith("Converting"):
-                        stage["pct"] = min(88, stage["pct"] + 7)
+                        stage["pct"] = min(85, stage["pct"] + 8)
                     f = frames[i % len(frames)]
                     try:
                         await edit_message_text(
@@ -1385,12 +1609,9 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             if not raw:
                 err_reason = "Video is larger than 20MB or failed to download from Telegram."
             else:
-                stage["pct"] = 45
+                stage["pct"] = 40
                 stage["label"] = "Converting to HD GIF..."
                 out_bytes, err_reason = await asyncio.to_thread(_convert_video_sync, raw, mode)
-                if out_bytes:
-                    stage["pct"] = 95
-                    stage["label"] = "Uploading HD GIF..."
         finally:
             stop_anim.set()
             await anim_task
@@ -1405,9 +1626,24 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             )
             return True
 
+        try:
+            await edit_message_text(
+                chat_id,
+                msg_id,
+                (
+                    f"<blockquote>🎞️ <b>HD GIF Ready</b></blockquote>\n"
+                    f"<blockquote><code>✓</code> Uploading to Telegram...\n"
+                    f"<code>{_make_bar(100)}</code> <b>100%</b></blockquote>"
+                ),
+                parse_mode="HTML",
+            )
+            await asyncio.sleep(0.25)
+        except Exception:
+            pass
+
         ext = "gif" if mode == "gif" else "mp4"
         ctype = "image/gif" if mode == "gif" else "video/mp4"
-        await send_file_bytes(
+        send_res = await send_file_bytes(
             "sendAnimation",
             "animation",
             chat_id,
@@ -1417,6 +1653,16 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             caption=f"<blockquote>🎞️ <b>HD GIF Ready</b> • <i>{config.BOT_NAME}</i></blockquote>",
             reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
         )
+        if not send_res or not send_res.get("ok"):
+            await edit_message_text(
+                chat_id,
+                msg_id,
+                "<blockquote>❌ <b>Upload Failed</b></blockquote>\n<blockquote>Telegram rejected the file. Try HD Animation (MP4) or a shorter clip.</blockquote>",
+                parse_mode="HTML",
+                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+            )
+            return True
+
         try:
             await delete_message(chat_id, msg_id)
         except Exception:
@@ -1435,7 +1681,7 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
             await start_gif_studio(chat_id, msg_id, user_id, msg)
             return True
 
-    if user_id in tts_sessions and text:
+    if user_id in tts_sessions and tts_sessions[user_id].get("lang") and text:
         sess = tts_sessions[user_id]
         if ai_limit:
             allowed, used, lim = await ai_limit.check_and_consume(user_id, "tts")
@@ -1448,6 +1694,13 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
                     reply_to_message_id=msg_id,
                 )
                 return True
+
+        if sess.get("prompt_msg_id"):
+            try:
+                await delete_message(chat_id, sess["prompt_msg_id"])
+            except Exception:
+                pass
+            sess["prompt_msg_id"] = None
 
         stop_anim = asyncio.Event()
         prog_res = await send_message(
@@ -1498,6 +1751,13 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
 
         if prog_id:
             try:
+                await edit_message_text(
+                    chat_id,
+                    prog_id,
+                    f"<blockquote>🎙️ <b>Audio Ready</b></blockquote>\n<blockquote><code>✓</code> <code>{_make_bar(100)}</code> <b>100%</b></blockquote>",
+                    parse_mode="HTML",
+                )
+                await asyncio.sleep(0.25)
                 await delete_message(chat_id, prog_id)
             except Exception:
                 pass
@@ -1519,11 +1779,19 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
         )
         return True
 
-    if user_id in tr_sessions and text:
-        target_lang = tr_sessions[user_id].get("target_lang")
-        if target_lang:
-            await _send_translation_result(chat_id, msg_id, text, target_lang, interactive=True)
-            return True
+    if user_id in tr_sessions and tr_sessions[user_id].get("target_lang") and text:
+        sess = tr_sessions[user_id]
+        if sess.get("prompt_msg_id"):
+            try:
+                await delete_message(chat_id, sess["prompt_msg_id"])
+            except Exception:
+                pass
+            sess["prompt_msg_id"] = None
+        if sess.get("last_btn_msg_id"):
+            await _hide_buttons(chat_id, sess["last_btn_msg_id"])
+            sess["last_btn_msg_id"] = None
+        await _send_translation_result(chat_id, msg_id, user_id, text, sess["target_lang"], interactive=True)
+        return True
 
     if user_id in ai_sessions:
         sess = ai_sessions[user_id]
