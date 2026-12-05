@@ -254,8 +254,6 @@ def _detect_text_lang(text: str, preferred_lang: str) -> str:
         return "ko"
     if _has_japanese(text):
         return "ja"
-    if preferred_lang in TTS_LANGS:
-        return preferred_lang
     return "en"
 
 
@@ -589,26 +587,31 @@ async def translate_text_pro(text: str, target_lang: str = "bn") -> tuple:
 async def synthesize_voice(text: str, preferred_lang: str, style_idx: int = 0) -> tuple:
     detected_lang = _detect_text_lang(text, preferred_lang)
     pref_cfg = TTS_LANGS.get(preferred_lang, TTS_LANGS["en"])
-    pref_voice = pref_cfg["voices"][style_idx % len(pref_cfg["voices"])]
+    voice_cfg = pref_cfg["voices"][style_idx % len(pref_cfg["voices"])]
+    fallback_lang = pref_cfg["fallback"]
+    spoken_text = text
+    spoken_lang_name = pref_cfg["name"]
 
-    if detected_lang == preferred_lang:
-        voice_cfg = pref_voice
-        fallback_lang = pref_cfg["fallback"]
-    else:
-        det_cfg = TTS_LANGS.get(detected_lang, TTS_LANGS["en"])
-        det_voices = det_cfg["voices"]
-        chosen = det_voices[style_idx % len(det_voices)]
-        voice_cfg = {
-            "label": f"{pref_voice['label']}",
-            "voice": chosen["voice"],
-            "rate": pref_voice["rate"],
-            "pitch": pref_voice["pitch"],
-        }
-        fallback_lang = det_cfg["fallback"]
+    if detected_lang != preferred_lang:
+        translated, _ = await translate_text_pro(text[:1200], fallback_lang)
+        if translated:
+            spoken_text = translated
+        else:
+            det_cfg = TTS_LANGS.get(detected_lang, TTS_LANGS["en"])
+            det_voices = det_cfg["voices"]
+            chosen = det_voices[style_idx % len(det_voices)]
+            voice_cfg = {
+                "label": voice_cfg["label"],
+                "voice": chosen["voice"],
+                "rate": voice_cfg["rate"],
+                "pitch": voice_cfg["pitch"],
+            }
+            fallback_lang = det_cfg["fallback"]
+            spoken_lang_name = det_cfg["name"]
 
     try:
         comm = edge_tts.Communicate(
-            text[:1200],
+            spoken_text[:1200],
             voice_cfg["voice"],
             rate=voice_cfg["rate"],
             pitch=voice_cfg["pitch"],
@@ -619,21 +622,21 @@ async def synthesize_voice(text: str, preferred_lang: str, style_idx: int = 0) -
                 chunks.append(chunk["data"])
         audio_bytes = b"".join(chunks)
         if audio_bytes:
-            return audio_bytes, voice_cfg["label"], TTS_LANGS.get(detected_lang, pref_cfg)["name"]
+            return audio_bytes, voice_cfg["label"], spoken_lang_name
     except Exception:
         pass
 
     try:
         def _gtts():
-            tts = gTTS(text=text[:800], lang=fallback_lang)
+            tts = gTTS(text=spoken_text[:800], lang=fallback_lang)
             buf = io.BytesIO()
             tts.write_to_fp(buf)
             return buf.getvalue()
 
         audio_bytes = await asyncio.to_thread(_gtts)
-        return audio_bytes, f"{voice_cfg['label']}", TTS_LANGS.get(detected_lang, pref_cfg)["name"]
+        return audio_bytes, voice_cfg["label"], spoken_lang_name
     except Exception:
-        return None, voice_cfg["label"], pref_cfg["name"]
+        return None, voice_cfg["label"], spoken_lang_name
 
 
 def _tts_main_lang_markup() -> dict:
