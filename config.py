@@ -16,6 +16,8 @@ FIREBASE_DB_SECRET = os.environ.get("FIREBASE_DB_SECRET", "").strip()
 FIREBASE_SERVICE_ACCOUNT_JSON = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
 YT_API_KEY = os.environ.get("YT_API_KEY", "").strip()
 YT_COOKIES = os.environ.get("YT_COOKIES", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
 LOG_GROUP_ID = os.environ.get("LOG_GROUP_ID", "").strip()
 ADMIN_IDS = {
     int(x.strip())
@@ -87,6 +89,10 @@ def redact_secret(text: str) -> str:
         out = out.replace(FIREBASE_DB_SECRET, "[REDACTED]")
     if YT_API_KEY:
         out = out.replace(YT_API_KEY, "[REDACTED]")
+    if GEMINI_API_KEY:
+        out = out.replace(GEMINI_API_KEY, "[REDACTED]")
+    if GROQ_API_KEY:
+        out = out.replace(GROQ_API_KEY, "[REDACTED]")
     return out
 
 
@@ -106,6 +112,11 @@ TTS_STYLES = [
 
 BOT_COMMANDS = [
     {"command": "start", "description": "🚀 Start the bot"},
+    {"command": "ai", "description": "🤖 Chat with NexusMeta AI"},
+    {"command": "tts", "description": "🎙️ NexusMeta-AI Voice Studio"},
+    {"command": "tr", "description": "🌐 Smart AI Translator"},
+    {"command": "gif", "description": "🎞️ Convert video to HD GIF"},
+    {"command": "pdf", "description": "📄 Merge up to 100 photos to PDF"},
     {"command": "user", "description": "👤 Get user info"},
     {"command": "chat", "description": "💬 Get group or channel info"},
     {"command": "my", "description": "👤 View your own info"},
@@ -115,9 +126,6 @@ BOT_COMMANDS = [
     {"command": "tiktok", "description": "🎵 Download TikTok video"},
     {"command": "qr", "description": "📱 Generate QR code"},
     {"command": "sticker", "description": "🎭 Convert photo to sticker"},
-    {"command": "pdf", "description": "📄 Merge photos into PDF"},
-    {"command": "tr", "description": "🌐 Translate text (bn/en)"},
-    {"command": "tts", "description": "🔊 10-style AI voice note"},
     {"command": "font", "description": "✨ Generate stylish fonts"},
     {"command": "id", "description": "🪪 Get ID - by username"},
     {"command": "json", "description": "🧩 Inspect raw message JSON"},
@@ -132,10 +140,15 @@ BOT_COMMANDS = [
 STRINGS = {
     "welcome": lambda name: (
         f"<blockquote>👋 <b>Hello, {html.escape(name or 'User')}!</b></blockquote>\n"
-        f"<blockquote>Welcome to <b>{BOT_NAME}!</b> Your all-in-one User &amp; Media Intelligence Hub, YouTube Search &amp; Downloader, 10-Style AI Voice, QR, Sticker, PDF &amp; Translator Suite. 🚀</blockquote>"
+        f"<blockquote>Welcome to <b>{BOT_NAME}!</b> Your all-in-one NexusMeta AI ChatBox, Secure Media Vault, YouTube Search &amp; Downloader, NexusMeta-AI Voice Studio, HD GIF, PDF &amp; Translator Suite. 🚀</blockquote>"
     ),
     "help": (
         f"<blockquote>👑 <b>{BOT_NAME} - Command &amp; Feature Hub</b></blockquote>\n"
+        f"<blockquote expandable>🤖 <b>NexusMeta AI &amp; Voice Studio:</b>\n"
+        f" · /ai - Open NexusMeta AI ChatBox (Memory + Coding + Vision)\n"
+        f" · /tts - NexusMeta-AI Voice Studio (4 Languages + Styles)\n"
+        f" · /tr - Interactive AI Translator (Select language buttons)\n"
+        f" · /gif - Convert video into High-HD GIF / Animation</blockquote>\n"
         f"<blockquote expandable>📋 <b>Info &amp; Lookup Commands:</b>\n"
         f" · /start - Start the bot\n"
         f" · /user - Select any user or bot\n"
@@ -145,24 +158,19 @@ STRINGS = {
         f" · /id @username - Lookup profile by username\n"
         f" · /json - Inspect raw Telegram JSON\n"
         f" · /srmeta - Trigger media lookup via link</blockquote>\n"
-        f"<blockquote expandable>🎬 <b>YouTube &amp; Video Tools:</b>\n"
+        f"<blockquote expandable>🎬 <b>YouTube &amp; Media Tools:</b>\n"
         f" · /yt &lt;query&gt; - Search YouTube &amp; download\n"
         f" · /dl &lt;url&gt; - Download TikTok, IG, FB, X, YT\n"
         f" · /tiktok - Download TikTok video or slideshow\n"
         f" · /sticker - Convert photo to sticker\n"
-        f" · /pdf - Merge photos into a PDF\n"
-        f" · /qr &lt;text&gt; - Generate a QR code image</blockquote>\n"
-        f"<blockquote expandable>🧠 <b>Smart Utilities &amp; System:</b>\n"
-        f" · /tr [lang] - Translate text (default bn)\n"
-        f" · /tts &lt;text&gt; - 10-style AI voice generator\n"
-        f" · /font &lt;text&gt; - Generate stylish bio fonts\n"
-        f" · /stat - Check live bot telemetry\n"
-        f" · /ping - Check real-time API latency\n"
-        f" · /sup - Contact support &amp; developer</blockquote>\n"
-        f"<blockquote expandable>✨ <b>Auto-Detect Features:</b>\n"
-        f" · Send TikTok / IG / FB / X / YT links directly\n"
-        f" · Send short links (bit.ly, tinyurl) to unshorten\n"
-        f" · Send any file for Direct &amp; Share Links\n"
+        f" · /pdf - Merge up to 100 photos into a PDF\n"
+        f" · /qr &lt;text&gt; - Generate a QR code image\n"
+        f" · /font &lt;text&gt; - Generate stylish bio fonts</blockquote>\n"
+        f"<blockquote expandable>✨ <b>Auto-Detect &amp; Vault Security:</b>\n"
+        f" · Send any media for Direct &amp; Share Links + Vault Controls\n"
+        f" · Set Password, Expiry, 1-Time / N-User Views &amp; Access Lock\n"
+        f" · Paste your own link in chat anytime to manage or remove it\n"
+        f" · Send TikTok / IG / FB / X / YT or short links directly\n"
         f" · Send Sticker to convert it into PNG with one tap\n"
         f" · Type @username or t.me/link for auto-lookup</blockquote>\n"
         f"<blockquote>📞 Support: @SRModxPremium\n"
@@ -186,7 +194,8 @@ STRINGS = {
     ),
     "guide": (
         f"<blockquote>ℹ️ <b>How to use {BOT_NAME}:</b></blockquote>\n"
-        f"<blockquote>┌─ 📎 Send any file to get direct &amp; share links\n"
+        f"<blockquote>┌─ 🤖 Use /ai to chat with NexusMeta AI\n"
+        f"├─ 📎 Send any file to get protected Direct &amp; Share Links\n"
         f"├─ 🎬 Use /yt or send TikTok/IG/FB/X/YT links\n"
         f"├─ 🔗 Send short links (bit.ly/tinyurl) to reveal URL\n"
         f"└─ 🔍 Type @username or t.me link for lookup</blockquote>"
