@@ -1,5 +1,6 @@
 import asyncio
 import html
+import json
 import logging
 import math
 
@@ -94,20 +95,35 @@ async def tg_api(method: str, payload: dict = None, form_data: aiohttp.FormData 
         return None
 
 
-async def download_tg_file_bytes(file_id: str) -> bytes:
+async def download_tg_file_bytes(file_id: str, max_bytes: int = 20 * 1024 * 1024) -> bytes:
     session = get_session()
     if session is None or not file_id:
         return None
     res = await tg_api("getFile", {"file_id": file_id})
     if not res or not res.get("ok"):
         return None
-    file_path = res["result"].get("file_path")
+    result = res["result"]
+    file_size = result.get("file_size") or 0
+    if file_size > max_bytes:
+        return None
+    file_path = result.get("file_path")
     if not file_path:
         return None
     try:
         async with session.get(tg_file_url(file_path)) as resp:
-            if resp.status == 200:
-                return await resp.read()
+            if resp.status != 200:
+                return None
+            content_len = int(resp.headers.get("Content-Length") or 0)
+            if content_len > max_bytes:
+                return None
+            chunks = []
+            total = 0
+            async for chunk in resp.content.iter_chunked(65536):
+                total += len(chunk)
+                if total > max_bytes:
+                    return None
+                chunks.append(chunk)
+            return b"".join(chunks)
     except Exception as exc:
         logger.warning("download_tg_file_bytes error: %s", config.redact_secret(str(exc)))
     return None
@@ -158,8 +174,6 @@ async def send_file_bytes(
     reply_to_message_id: int = None,
     reply_markup: dict = None,
 ):
-    import json
-
     form = aiohttp.FormData()
     form.add_field("chat_id", str(chat_id))
     form.add_field(field, data_bytes, filename=filename, content_type=content_type)
