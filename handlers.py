@@ -9,7 +9,12 @@ import time
 
 import config
 import database
-from downloader import handle_video_download, is_supported_social_url
+from downloader import (
+    handle_video_download,
+    is_supported_social_url,
+    search_youtube,
+    test_tiktok_api,
+)
 from telegram_api import (
     answer_callback_query,
     check_user_verification,
@@ -42,6 +47,52 @@ from tools import (
 logger = logging.getLogger("nexusmeta")
 
 
+def estimate_reg_date(uid) -> str:
+    try:
+        uid = int(uid)
+    except Exception:
+        return "N/A"
+    if uid <= 0:
+        return "N/A"
+
+    milestones = [
+        (1000000, 2013.7),
+        (50000000, 2014.6),
+        (100000000, 2015.4),
+        (200000000, 2016.2),
+        (350000000, 2017.3),
+        (550000000, 2018.4),
+        (800000000, 2019.4),
+        (1150000000, 2020.4),
+        (1700000000, 2021.4),
+        (5000000000, 2022.1),
+        (5800000000, 2023.1),
+        (6700000000, 2024.1),
+        (7600000000, 2025.1),
+        (8400000000, 2026.1),
+        (9200000000, 2026.95),
+    ]
+    months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    if uid <= milestones[0][0]:
+        val = milestones[0][1]
+    elif uid >= milestones[-1][0]:
+        val = milestones[-1][1]
+    else:
+        val = milestones[-1][1]
+        for i in range(len(milestones) - 1):
+            id1, t1 = milestones[i]
+            id2, t2 = milestones[i + 1]
+            if id1 <= uid <= id2:
+                ratio = (uid - id1) / max(id2 - id1, 1)
+                val = t1 + ratio * (t2 - t1)
+                break
+
+    year = int(val)
+    month_idx = min(11, max(0, int((val - year) * 12)))
+    return f"~{months[month_idx]} {year}"
+
+
 def extract_utf16_entity(text: str, offset: int, length: int) -> str:
     encoded = text.encode("utf-16-le")
     return encoded[offset * 2 : (offset + length) * 2].decode("utf-16-le", errors="ignore")
@@ -66,9 +117,9 @@ def extract_forward_block(msg: dict) -> str:
             f_name = u.get("first_name", "User")
             f_type = "User"
             if u.get("username"):
-                f_extra = f"\n🏷️ User: @{html.escape(u['username'])}"
+                f_extra = f"\n├─ 🏷️ Handle: @{html.escape(u['username'])}"
         elif otype == "hidden_user":
-            f_id = "Hidden (Privacy)"
+            f_id = "Hidden"
             f_name = origin.get("sender_user_name", "Hidden User")
             f_type = "Hidden User"
         elif otype == "chat":
@@ -76,9 +127,9 @@ def extract_forward_block(msg: dict) -> str:
             asyncio.create_task(database.save_user(c))
             f_id = c.get("id", "N/A")
             f_name = c.get("title", "Group")
-            f_type = "Group/Chat"
+            f_type = "Group"
             if c.get("username"):
-                f_extra = f"\n🏷️ Link: @{html.escape(c['username'])}"
+                f_extra = f"\n├─ 🏷️ Handle: @{html.escape(c['username'])}"
         elif otype == "channel":
             c = origin.get("chat", {})
             asyncio.create_task(database.save_user(c))
@@ -86,9 +137,9 @@ def extract_forward_block(msg: dict) -> str:
             f_name = c.get("title", "Channel")
             f_type = "Channel"
             if c.get("username"):
-                f_extra = f"\n🏷️ Channel: @{html.escape(c['username'])}"
+                f_extra = f"\n├─ 🏷️ Handle: @{html.escape(c['username'])}"
             if origin.get("message_id"):
-                f_extra += f"\n🧾 Post ID: <code>{origin['message_id']}</code>"
+                f_extra += f"\n├─ 🧾 Post ID: <code>{origin['message_id']}</code>"
     elif msg.get("forward_from"):
         u = msg["forward_from"]
         asyncio.create_task(database.save_user(u))
@@ -96,7 +147,7 @@ def extract_forward_block(msg: dict) -> str:
         f_name = u.get("first_name", "User")
         f_type = "User"
         if u.get("username"):
-            f_extra = f"\n🏷️ User: @{html.escape(u['username'])}"
+            f_extra = f"\n├─ 🏷️ Handle: @{html.escape(u['username'])}"
     elif msg.get("forward_from_chat"):
         c = msg["forward_from_chat"]
         asyncio.create_task(database.save_user(c))
@@ -104,23 +155,23 @@ def extract_forward_block(msg: dict) -> str:
         f_name = c.get("title", "Channel/Group")
         f_type = c.get("type", "Chat").title()
         if c.get("username"):
-            f_extra = f"\n🏷️ Handle: @{html.escape(c['username'])}"
+            f_extra = f"\n├─ 🏷️ Handle: @{html.escape(c['username'])}"
     elif msg.get("forward_sender_name"):
         f_id = "Hidden"
         f_name = msg["forward_sender_name"]
         f_type = "Hidden User"
 
     return (
-        f"<blockquote>📩 <b>Forwarded Message</b></blockquote>\n"
-        f"<blockquote>🆔 Source ID: <code>{html.escape(str(f_id))}</code>\n"
-        f"👤 Name: <code>{html.escape(str(f_name))}</code>\n"
-        f"📌 Origin Type: <code>{html.escape(f_type)}</code>{f_extra}</blockquote>\n"
+        f"<blockquote>📩 <b>Forwarded Origin</b></blockquote>\n"
+        f"<blockquote>┌─ 🆔 Source ID: <code>{html.escape(str(f_id))}</code>\n"
+        f"├─ 👤 Name: <code>{html.escape(str(f_name))}</code>{f_extra}\n"
+        f"└─ 📌 Type: <code>{html.escape(f_type)}</code></blockquote>\n"
     )
 
 
 async def resolve_premium_status(user_id: int, chat_id: int, chat_info: dict):
     cached = await database.lookup_user_by_id(user_id)
-    if cached and "is_premium" in cached:
+    if cached and cached.get("is_premium") is not None:
         return cached["is_premium"]
 
     for target_chat in dict.fromkeys((config.VERIFY_CHANNEL, chat_id)):
@@ -136,6 +187,58 @@ async def resolve_premium_status(user_id: int, chat_id: int, chat_info: dict):
     if chat_info and chat_info.get("emoji_status_custom_emoji_id"):
         return True
     return None
+
+
+def format_profile_card(title: str, profile: dict) -> tuple:
+    uid = profile.get("id") or profile.get("user_id") or "N/A"
+    first_name = profile.get("first_name") or profile.get("title") or ""
+    last_name = profile.get("last_name") or ""
+    full_name = f"{first_name} {last_name}".strip() or "Hidden Name"
+    username = profile.get("username") or ""
+    lang = profile.get("language_code") or "N/A"
+    bio = profile.get("bio") or profile.get("description") or ""
+    ctype = (profile.get("type") or "private").title()
+    prem = profile.get("is_premium")
+    prem_str = "✅" if prem is True else ("❌" if prem is False else "🔒 Private")
+    est_reg = profile.get("est_reg") or estimate_reg_date(uid)
+
+    name_html = (
+        f'<a href="https://t.me/{html.escape(username, quote=True)}">{html.escape(full_name)}</a>'
+        if username
+        else f"<code>{html.escape(full_name)}</code>"
+    )
+    uname_display = f"@{html.escape(username)}" if username else "None"
+    bio_line = f"\n├─ 📝 Bio: <i>{html.escape(bio[:120])}</i>" if bio else ""
+
+    if ctype.lower() in ("channel", "group", "supergroup"):
+        card = (
+            f"<blockquote>🔍 <b>{html.escape(title)}</b></blockquote>\n"
+            f"<blockquote>┌─ 🆔 ID: <code>{uid}</code>\n"
+            f"├─ 📛 Title: {name_html}\n"
+            f"├─ 🏷️ Handle: {uname_display}\n"
+            f"├─ 📌 Type: <code>{html.escape(ctype)}</code>{bio_line}\n"
+            f"└─ 🔗 Link: {'https://t.me/' + html.escape(username) if username else 'Private'}</blockquote>"
+        )
+    else:
+        card = (
+            f"<blockquote>🔍 <b>{html.escape(title)}</b></blockquote>\n"
+            f"<blockquote>┌─ 🆔 ID: <code>{uid}</code>\n"
+            f"├─ 👤 Name: {name_html}\n"
+            f"├─ 🏷️ User: {uname_display}\n"
+            f"├─ 🌐 Lang: <code>{html.escape(str(lang))}</code>\n"
+            f"├─ ⭐ Prem: {prem_str}{bio_line}\n"
+            f"└─ 📅 Est. Reg: <code>{html.escape(est_reg)}</code></blockquote>"
+        )
+
+    buttons = []
+    c_btn = copy_button("📋 Copy ID", str(uid))
+    if c_btn:
+        buttons.append([c_btn])
+    if username:
+        btn_text = "💬 Open Profile" if ctype.lower() == "private" else "🔗 Open Chat"
+        buttons.append([{"text": btn_text, "url": f"https://t.me/{username}", "style": "primary"}])
+    buttons.append([config.CLOSE_BUTTON])
+    return card, buttons
 
 
 async def handle_inline_query(iq: dict):
@@ -196,6 +299,106 @@ async def handle_inline_query(iq: dict):
     await tg_api("answerInlineQuery", {"inline_query_id": iq_id, "results": results, "cache_time": 10})
 
 
+async def run_system_tests(chat_id: int, msg_id: int):
+    status_res = await send_message(
+        chat_id,
+        "<blockquote>🧪 <b>Running Live System Diagnostics...</b></blockquote>",
+        parse_mode="HTML",
+        reply_to_message_id=msg_id,
+    )
+    status_id = status_res["result"]["message_id"] if (status_res and status_res.get("ok")) else None
+
+    async def measure(coro):
+        t0 = time.perf_counter()
+        try:
+            ok, note = await coro
+            ms = round((time.perf_counter() - t0) * 1000)
+            return ok, ms, note
+        except Exception as exc:
+            ms = round((time.perf_counter() - t0) * 1000)
+            return False, ms, config.redact_secret(str(exc))[:40]
+
+    async def chk_tg():
+        r = await tg_api("getMe")
+        return bool(r and r.get("ok")), f"@{r['result'].get('username', '')}" if r and r.get("ok") else "Failed"
+
+    async def chk_verify():
+        r = await tg_api("getChat", {"chat_id": config.VERIFY_CHANNEL})
+        return bool(r and r.get("ok")), config.VERIFY_CHANNEL
+
+    async def chk_db():
+        ok, ms, msg_note = await database.test_db_connection()
+        return ok, msg_note
+
+    async def chk_tiktok():
+        ok, note = await test_tiktok_api()
+        return ok, note
+
+    async def chk_yt():
+        res = await search_youtube("lofi chill", limit=1)
+        return bool(res), f"{len(res)} result" if res else "Blocked"
+
+    async def chk_tr():
+        tr, _ = await translate_text("hello", "bn")
+        return bool(tr), "OK" if tr else "Failed"
+
+    async def chk_tools():
+        qr = await asyncio.to_thread(generate_qr_bytes, "test")
+        mp3 = await asyncio.to_thread(tts_to_mp3_bytes, "test", "en")
+        return bool(qr and mp3), "QR/PDF/TTS OK"
+
+    checks = await asyncio.gather(
+        measure(chk_tg()),
+        measure(chk_verify()),
+        measure(chk_db()),
+        measure(chk_tiktok()),
+        measure(chk_yt()),
+        measure(chk_tr()),
+        measure(chk_tools()),
+    )
+
+    labels = [
+        "Telegram API",
+        "Channel Gate",
+        "Database",
+        "TikTok Engine",
+        "YouTube Search",
+        "Translator",
+        "Media Tools",
+    ]
+
+    lines = []
+    passed = 0
+    for idx, (ok, ms, note) in enumerate(checks):
+        if ok:
+            passed += 1
+        icon = "🟢" if ok else "🔴"
+        prefix = "└─" if idx == len(checks) - 1 else "├─" if idx > 0 else "┌─"
+        lines.append(f"{prefix} {icon} <b>{labels[idx]}:</b> <code>{ms}ms</code> ({html.escape(str(note))})")
+
+    report = (
+        f"<blockquote>🧪 <b>System Diagnostics ({passed}/{len(checks)} Passed)</b></blockquote>\n"
+        f"<blockquote>" + "\n".join(lines) + "</blockquote>"
+    )
+
+    if status_id:
+        await edit_message_text(
+            chat_id,
+            status_id,
+            report,
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+        )
+    else:
+        await send_message(
+            chat_id,
+            report,
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+            reply_to_message_id=msg_id,
+        )
+
+
 async def process_update(update: dict, host_url: str):
     try:
         if "inline_query" in update:
@@ -221,7 +424,7 @@ async def process_update(update: dict, host_url: str):
 
             if data == "cancel_pdf" and chat_id and user_id:
                 config.pdf_sessions.pop(user_id, None)
-                await answer_callback_query(cq["id"], "❌ PDF session cancelled", show_alert=False)
+                await answer_callback_query(cq["id"], "❌ Cancelled", show_alert=False)
                 await delete_message(chat_id, msg_id)
                 return
 
@@ -238,19 +441,48 @@ async def process_update(update: dict, host_url: str):
                     if b:
                         raw_list.append(b)
                 config.pdf_sessions.pop(user_id, None)
-                if raw_list:
-                    pdf_bytes = await asyncio.to_thread(images_to_pdf_bytes, raw_list)
-                    await send_file_bytes(
-                        "sendDocument",
-                        "document",
+                if not raw_list:
+                    await send_message(
                         chat_id,
-                        pdf_bytes,
-                        "NexusMeta_Photos.pdf",
-                        "application/pdf",
-                        caption=f"<blockquote>📄 <b>PDF Ready ({len(raw_list)} pages)</b></blockquote>",
+                        "<blockquote>❌ Could not build PDF from the selected photos.</blockquote>",
+                        parse_mode="HTML",
                         reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                        reply_to_message_id=msg_id,
                     )
-                    await delete_message(chat_id, msg_id)
+                    return
+                pdf_bytes = await asyncio.to_thread(images_to_pdf_bytes, raw_list)
+                await send_file_bytes(
+                    "sendDocument",
+                    "document",
+                    chat_id,
+                    pdf_bytes,
+                    "NexusMeta_Photos.pdf",
+                    "application/pdf",
+                    caption=f"<blockquote>📄 <b>PDF Ready ({len(raw_list)} pages)</b></blockquote>",
+                    reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                )
+                await delete_message(chat_id, msg_id)
+                return
+
+            if data.startswith("yt_dl:") or data.startswith("yt_mp3:"):
+                mode, token_key, idx_str = data.split(":", 2)
+                items = config.yt_search_cache.get(token_key)
+                idx = int(idx_str) if idx_str.isdigit() else -1
+                if not items or idx < 0 or idx >= len(items):
+                    await answer_callback_query(cq["id"], "❌ Search expired. Run /yt again.", show_alert=True)
+                    return
+                picked = items[idx]
+                await answer_callback_query(cq["id"], "⏳ Starting download...", show_alert=False)
+                fake_msg = {
+                    "message_id": msg_id,
+                    "from": user,
+                }
+                await handle_video_download(
+                    chat_id,
+                    fake_msg,
+                    picked["url"],
+                    audio_only=(mode == "yt_mp3"),
+                )
                 return
 
             if data.startswith("st_png:") and chat_id:
@@ -286,7 +518,7 @@ async def process_update(update: dict, host_url: str):
                 except Exception:
                     await send_message(
                         chat_id,
-                        "<blockquote>⚠️ Only static image stickers can be converted to PNG (animated/video stickers are not supported).</blockquote>",
+                        "<blockquote>⚠️ Only static image stickers can be converted to PNG.</blockquote>",
                         reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
                         reply_to_message_id=msg_id,
                     )
@@ -314,6 +546,7 @@ async def process_update(update: dict, host_url: str):
             return
 
         chat_id = msg["chat"]["id"]
+        chat_type = msg["chat"].get("type", "private")
         msg_id = msg["message_id"]
         sender = msg.get("from", {})
         user_id = sender.get("id")
@@ -368,7 +601,7 @@ async def process_update(update: dict, host_url: str):
             count = len(config.pdf_sessions[user_id])
             await send_message(
                 chat_id,
-                f"<blockquote>📸 <b>Photo #{count} added!</b> Send more or click <b>Generate PDF</b>.</blockquote>",
+                f"<blockquote>📸 <b>Photo #{count} added!</b> Send more or tap <b>Generate PDF</b>.</blockquote>",
                 parse_mode="HTML",
                 reply_markup={
                     "inline_keyboard": [
@@ -380,18 +613,42 @@ async def process_update(update: dict, host_url: str):
             )
             return
 
-        if cmd == "/admin" and user_id in config.ADMIN_IDS:
-            db_mode = "Firebase RTDB (Connected)" if database.is_db_enabled() else "RAM Only"
+        if cmd in ("/test", "/testapi"):
+            if config.ADMIN_IDS and user_id not in config.ADMIN_IDS:
+                await send_message(
+                    chat_id,
+                    "<blockquote>🔒 <b>Admin Only Command</b></blockquote>",
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                    reply_to_message_id=msg_id,
+                )
+                return
+            await run_system_tests(chat_id, msg_id)
+            return
+
+        if cmd == "/admin":
+            if config.ADMIN_IDS and user_id not in config.ADMIN_IDS:
+                await send_message(
+                    chat_id,
+                    "<blockquote>🔒 <b>Admin Only Command</b></blockquote>",
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                    reply_to_message_id=msg_id,
+                )
+                return
+            db_ok, db_ms, _ = await database.test_db_connection()
+            db_line = f"🟢 Connected (<code>{db_ms}ms</code>)" if db_ok else "🔴 Disconnected"
             await send_message(
                 chat_id,
                 (
-                    f"<blockquote>🛡️ <b>Owner Admin Panel</b></blockquote>\n"
-                    f"<blockquote>🗄️ Storage: <b>{db_mode}</b>\n"
-                    f"👥 Total Users: <code>{len(config.active_users)}</code>\n"
-                    f"🏷️ Cached Usernames: <code>{len(config.username_cache)}</code>\n"
-                    f"📨 Requests: <code>{config.bot_stats['requests']}</code>\n"
-                    f"🎬 Downloads: <code>{config.bot_stats['tiktok_downloads']}</code></blockquote>\n"
-                    f"<blockquote>📣 Broadcast: Reply to any message with <code>/broadcast</code> or send <code>/broadcast your text</code></blockquote>"
+                    f"<blockquote>🛡️ <b>{config.BOT_NAME} • Admin Panel</b></blockquote>\n"
+                    f"<blockquote>┌─ 🗄️ Database: {db_line}\n"
+                    f"├─ 👥 Total Users: <code>{len(config.active_users)}</code>\n"
+                    f"├─ 🏷️ Indexed Handles: <code>{len(config.username_cache)}</code>\n"
+                    f"├─ 📨 Requests: <code>{config.bot_stats['requests']}</code>\n"
+                    f"├─ 🔍 YT Searches: <code>{config.bot_stats['yt_searches']}</code>\n"
+                    f"└─ 🎬 Downloads: <code>{config.bot_stats['tiktok_downloads']}</code></blockquote>\n"
+                    f"<blockquote>📣 <b>Tools:</b> <code>/broadcast</code> • <code>/test</code></blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
@@ -399,13 +656,13 @@ async def process_update(update: dict, host_url: str):
             )
             return
 
-        if cmd == "/broadcast" and user_id in config.ADMIN_IDS:
+        if cmd == "/broadcast" and (not config.ADMIN_IDS or user_id in config.ADMIN_IDS):
             b_text = text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""
             reply_m = msg.get("reply_to_message")
             if not b_text and not reply_m:
                 await send_message(
                     chat_id,
-                    "<blockquote>⚠️ Reply to a message or type <code>/broadcast Hello everyone!</code></blockquote>",
+                    "<blockquote>⚠️ Reply to a message or send <code>/broadcast Your message</code></blockquote>",
                     parse_mode="HTML",
                     reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
                     reply_to_message_id=msg_id,
@@ -443,8 +700,8 @@ async def process_update(update: dict, host_url: str):
 
             report = (
                 f"<blockquote>✅ <b>Broadcast Complete</b></blockquote>\n"
-                f"<blockquote>📤 Delivered: <code>{sent_count}</code>\n"
-                f"❌ Failed: <code>{fail_count}</code></blockquote>"
+                f"<blockquote>┌─ 📤 Delivered: <code>{sent_count}</code>\n"
+                f"└─ ❌ Failed: <code>{fail_count}</code></blockquote>"
             )
             if s_id:
                 await edit_message_text(chat_id, s_id, report, parse_mode="HTML", reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]})
@@ -453,35 +710,124 @@ async def process_update(update: dict, host_url: str):
             return
 
         if cmd == "/user":
-            await send_message(
+            if chat_type != "private":
+                bot_u = config.bot_state["username"]
+                markup = (
+                    {"inline_keyboard": [[{"text": "👤 Open in Private Chat", "url": f"https://t.me/{bot_u}?start=user", "style": "primary"}], [config.CLOSE_BUTTON]]}
+                    if bot_u
+                    else {"inline_keyboard": [[config.CLOSE_BUTTON]]}
+                )
+                await send_message(
+                    chat_id,
+                    "<blockquote>👤 <b>User Selector</b></blockquote>\n<blockquote>Tap the button below to open this feature in private chat.</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup=markup,
+                    reply_to_message_id=msg_id,
+                )
+                return
+
+            res_u = await send_message(
                 chat_id,
                 (
-                    f"<blockquote>👤 <b>User Info Guide</b></blockquote>\n"
-                    f"<blockquote>Tap the button below to select any user. Details will be saved in Cloud DB so future @username lookups work automatically! 🚀</blockquote>"
+                    f"<blockquote>👤 <b>User &amp; Bot Selector</b></blockquote>\n"
+                    f"<blockquote>Tap a button below to choose any user or bot and view full profile details. 🚀</blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup=config.USER_INFO_KEYBOARD,
                 reply_to_message_id=msg_id,
             )
+            if res_u and not res_u.get("ok"):
+                fallback_kb = {
+                    "keyboard": [
+                        [
+                            {
+                                "text": "👤 Select User",
+                                "request_users": {
+                                    "request_id": 101,
+                                    "user_is_bot": False,
+                                    "request_name": True,
+                                    "request_username": True,
+                                    "request_photo": True,
+                                },
+                            }
+                        ]
+                    ],
+                    "resize_keyboard": True,
+                    "one_time_keyboard": True,
+                }
+                await send_message(
+                    chat_id,
+                    "<blockquote>👤 <b>User Selector</b></blockquote>\n<blockquote>Tap the button below to select a user.</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup=fallback_kb,
+                    reply_to_message_id=msg_id,
+                )
             return
 
         if cmd == "/chat":
-            await send_message(
+            if chat_type != "private":
+                await send_message(
+                    chat_id,
+                    "<blockquote>💬 Please use <b>/chat</b> in private chat with the bot.</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                    reply_to_message_id=msg_id,
+                )
+                return
+
+            res_c = await send_message(
                 chat_id,
                 (
                     f"<blockquote>💬 <b>Group &amp; Channel Selector</b></blockquote>\n"
-                    f"<blockquote>Select any group or channel using the buttons below to view its ID &amp; info. 🚀</blockquote>"
+                    f"<blockquote>Select any group or channel using the buttons below to view its ID &amp; details. 🚀</blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup=config.CHAT_INFO_KEYBOARD,
                 reply_to_message_id=msg_id,
             )
+            if res_c and not res_c.get("ok"):
+                fallback_ckb = {
+                    "keyboard": [
+                        [
+                            {
+                                "text": "👥 Select Group",
+                                "request_chat": {
+                                    "request_id": 201,
+                                    "chat_is_channel": False,
+                                    "request_title": True,
+                                    "request_username": True,
+                                    "request_photo": True,
+                                },
+                            },
+                            {
+                                "text": "📢 Select Channel",
+                                "request_chat": {
+                                    "request_id": 202,
+                                    "chat_is_channel": True,
+                                    "request_title": True,
+                                    "request_username": True,
+                                    "request_photo": True,
+                                },
+                            },
+                        ]
+                    ],
+                    "resize_keyboard": True,
+                    "one_time_keyboard": True,
+                }
+                await send_message(
+                    chat_id,
+                    "<blockquote>💬 <b>Group &amp; Channel Selector</b></blockquote>\n<blockquote>Tap a button below to select a chat.</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup=fallback_ckb,
+                    reply_to_message_id=msg_id,
+                )
             return
 
         if cmd == "/my":
             full_name = f"{sender.get('first_name', '')} {sender.get('last_name', '')}".strip()
             uname = f"@{html.escape(sender['username'])}" if sender.get("username") else "N/A"
             lang = html.escape(sender.get("language_code") or "N/A")
+            est_reg = estimate_reg_date(sender.get("id"))
             buttons = []
             c_btn = copy_button("📋 Copy My ID", str(sender.get("id", "")))
             if c_btn:
@@ -490,12 +836,13 @@ async def process_update(update: dict, host_url: str):
             await send_message(
                 chat_id,
                 (
-                    f"<blockquote>🆔 <b>Your Information</b></blockquote>\n"
-                    f"<blockquote>🆔 ID: <code>{sender.get('id')}</code>\n"
-                    f"👤 Name: <code>{html.escape(full_name)}</code>\n"
-                    f"🏷️ User: {uname}\n"
-                    f"🌐 Lang: <code>{lang}</code>\n"
-                    f"⭐ Prem: {'✅' if sender.get('is_premium') else '❌'}</blockquote>"
+                    f"<blockquote>🆔 <b>Your Profile Card</b></blockquote>\n"
+                    f"<blockquote>┌─ 🆔 ID: <code>{sender.get('id')}</code>\n"
+                    f"├─ 👤 Name: <code>{html.escape(full_name)}</code>\n"
+                    f"├─ 🏷️ User: {uname}\n"
+                    f"├─ 🌐 Lang: <code>{lang}</code>\n"
+                    f"├─ ⭐ Prem: {'✅' if sender.get('is_premium') else '❌'}\n"
+                    f"└─ 📅 Est. Reg: <code>{est_reg}</code></blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": buttons},
@@ -506,22 +853,26 @@ async def process_update(update: dict, host_url: str):
         if cmd == "/info":
             target_msg = msg.get("reply_to_message") or msg
             t_from = target_msg.get("from", {})
+            t_id = t_from.get("id", "N/A")
             t_name = f"{t_from.get('first_name', '')} {t_from.get('last_name', '')}".strip() or "Unknown"
             t_user = f"@{html.escape(t_from['username'])}" if t_from.get("username") else "N/A"
+            t_lang = html.escape(t_from.get("language_code") or "N/A")
             fwd_block = extract_forward_block(target_msg)
             info_text = (
                 f"<blockquote>🔎 <b>Message Inspector</b></blockquote>\n"
-                f"<blockquote>🆔 Msg ID: <code>{target_msg.get('message_id')}</code>\n"
-                f"👤 Sender ID: <code>{t_from.get('id', 'N/A')}</code>\n"
-                f"📛 Name: <code>{html.escape(t_name)}</code>\n"
-                f"🏷️ User: {t_user}\n"
-                f"🤖 Bot: {'✅' if t_from.get('is_bot') else '❌'}\n"
-                f"⭐ Prem: {'✅' if t_from.get('is_premium') else '❌'}</blockquote>"
+                f"<blockquote>┌─ 🆔 Msg ID: <code>{target_msg.get('message_id')}</code>\n"
+                f"├─ 👤 Sender ID: <code>{t_id}</code>\n"
+                f"├─ 📛 Name: <code>{html.escape(t_name)}</code>\n"
+                f"├─ 🏷️ User: {t_user}\n"
+                f"├─ 🌐 Lang: <code>{t_lang}</code>\n"
+                f"├─ 🤖 Bot: {'✅' if t_from.get('is_bot') else '❌'}\n"
+                f"├─ ⭐ Prem: {'✅' if t_from.get('is_premium') else '❌'}\n"
+                f"└─ 📅 Est. Reg: <code>{estimate_reg_date(t_id)}</code></blockquote>"
             )
             if fwd_block:
                 info_text = fwd_block + info_text
             buttons = []
-            c_btn = copy_button("📋 Copy Sender ID", str(t_from.get("id", "")))
+            c_btn = copy_button("📋 Copy Sender ID", str(t_id))
             if c_btn:
                 buttons.append([c_btn])
             buttons.append([config.CLOSE_BUTTON])
@@ -532,6 +883,72 @@ async def process_update(update: dict, host_url: str):
                 reply_markup={"inline_keyboard": buttons},
                 reply_to_message_id=msg_id,
             )
+            return
+
+        if cmd == "/yt":
+            parts = text.split(None, 1)
+            query = parts[1].strip() if len(parts) > 1 else ""
+            if not query:
+                await send_message(
+                    chat_id,
+                    "<blockquote>🎬 <b>YouTube Search</b></blockquote>\n<blockquote>Send <code>/yt song or video name</code> to search YouTube!</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                    reply_to_message_id=msg_id,
+                )
+                return
+
+            await send_chat_action(chat_id, "typing")
+            status_res = await send_message(
+                chat_id,
+                f"<blockquote>🔎 <b>Searching YouTube for:</b> <code>{html.escape(query[:60])}</code></blockquote>",
+                parse_mode="HTML",
+                reply_to_message_id=msg_id,
+            )
+            s_id = status_res["result"]["message_id"] if (status_res and status_res.get("ok")) else None
+
+            results = await search_youtube(query, limit=5)
+            config.bot_stats["yt_searches"] += 1
+
+            if not results:
+                err_txt = "<blockquote>❌ <b>No YouTube results found.</b> Try another keyword!</blockquote>"
+                if s_id:
+                    await edit_message_text(chat_id, s_id, err_txt, parse_mode="HTML", reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]})
+                else:
+                    await send_message(chat_id, err_txt, parse_mode="HTML", reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]}, reply_to_message_id=msg_id)
+                return
+
+            token_key = secrets.token_hex(4)
+            config.yt_search_cache[token_key] = results
+
+            lines = []
+            dl_row = []
+            mp3_row = []
+            for idx, item in enumerate(results):
+                num = idx + 1
+                v_title = html.escape(item["title"][:55])
+                v_chan = html.escape(item["channel"][:28])
+                v_dur = html.escape(item["duration"])
+                v_views = html.escape(item["views"])
+                v_url = html.escape(item["url"], quote=True)
+                lines.append(
+                    f"<b>{num}.</b> <a href=\"{v_url}\">{v_title}</a>\n"
+                    f"   └ 📺 <code>{v_chan}</code> • ⏱️ <code>{v_dur}</code> • 👁️ <code>{v_views}</code>"
+                )
+                dl_row.append({"text": f"📥 #{num}", "callback_data": f"yt_dl:{token_key}:{idx}", "style": "primary"})
+                mp3_row.append({"text": f"🎵 #{num}", "callback_data": f"yt_mp3:{token_key}:{idx}", "style": "success"})
+
+            body = (
+                f"<blockquote>🎬 <b>YouTube Results:</b> <code>{html.escape(query[:45])}</code></blockquote>\n"
+                f"<blockquote>" + "\n\n".join(lines) + "</blockquote>\n"
+                f"<blockquote>💡 Tap <b>📥</b> for Video or <b>🎵</b> for Audio</blockquote>"
+            )
+            kb = {"inline_keyboard": [dl_row, mp3_row, [config.CLOSE_BUTTON]]}
+
+            if s_id:
+                await edit_message_text(chat_id, s_id, body, parse_mode="HTML", reply_markup=kb)
+            else:
+                await send_message(chat_id, body, parse_mode="HTML", reply_markup=kb, reply_to_message_id=msg_id)
             return
 
         if cmd == "/json":
@@ -644,7 +1061,7 @@ async def process_update(update: dict, host_url: str):
             config.pdf_sessions[user_id] = []
             await send_message(
                 chat_id,
-                "<blockquote>📄 <b>Multi-Photo PDF Mode Started</b></blockquote>\n<blockquote>Send your photos one by one, then click <b>Generate PDF</b> when done!</blockquote>",
+                "<blockquote>📄 <b>Multi-Photo PDF Mode Started</b></blockquote>\n<blockquote>Send your photos one by one, then tap <b>Generate PDF</b>!</blockquote>",
                 parse_mode="HTML",
                 reply_markup={
                     "inline_keyboard": [
@@ -699,7 +1116,7 @@ async def process_update(update: dict, host_url: str):
             else:
                 await send_message(
                     chat_id,
-                    "<blockquote>❌ Translation failed. Please check the language code (e.g. <code>bn</code>, <code>en</code>, <code>hi</code>).</blockquote>",
+                    "<blockquote>❌ Translation failed. Please verify the language code (e.g. <code>bn</code>, <code>en</code>, <code>hi</code>).</blockquote>",
                     parse_mode="HTML",
                     reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
                     reply_to_message_id=msg_id,
@@ -804,9 +1221,9 @@ async def process_update(update: dict, host_url: str):
             await send_message(
                 chat_id,
                 (
-                    f"<blockquote>🛡️ <b>Need help or found a bug?</b></blockquote>\n"
-                    f"<blockquote> · If you encounter any issues, have questions, or want to suggest a new feature, feel free to reach out!\n"
-                    f" · Contact my developer: <b>@srshihab69</b></blockquote>"
+                    f"<blockquote>🛡️ <b>Support &amp; Developer</b></blockquote>\n"
+                    f"<blockquote> · Need help, found a bug, or want a new feature?\n"
+                    f" · Contact developer: <b>@srshihab69</b></blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup={
@@ -831,10 +1248,10 @@ async def process_update(update: dict, host_url: str):
                 chat_id,
                 (
                     f"<blockquote>🔗 <b>Supported Links</b></blockquote>\n"
-                    f"<blockquote>├─ 🤖 This bot supports only links generated by the bot itself:\n"
+                    f"<blockquote>├─ 🤖 Supported bot links:\n"
                     f"├─ 🔗 Direct Media Links\n"
                     f"└─ 🔗 Shared Media Links</blockquote>\n"
-                    f"<blockquote>⚠️ Please use a Direct or Share Link.</blockquote>"
+                    f"<blockquote>⚠️ Please send a valid Direct or Share Link.</blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
@@ -868,7 +1285,7 @@ async def process_update(update: dict, host_url: str):
             latency = round((time.perf_counter() - t0) * 1000)
             await send_message(
                 chat_id,
-                f"<blockquote>🏓 <b>Pong!</b></blockquote>\n<blockquote>⚡ Real-time Telegram API Latency: <code>{latency} ms</code></blockquote>",
+                f"<blockquote>🏓 <b>Pong!</b></blockquote>\n<blockquote>⚡ API Latency: <code>{latency} ms</code></blockquote>",
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
                 reply_to_message_id=msg_id,
@@ -881,7 +1298,6 @@ async def process_update(update: dict, host_url: str):
             latency = round((time.perf_counter() - t0) * 1000)
             effective_count = math.ceil(len(config.media_store) / 2)
             uptime_str = format_uptime(time.time() - config.bot_stats["start_time"])
-            db_status = "Firebase RTDB" if database.is_db_enabled() else "RAM Only"
             await send_message(
                 chat_id,
                 config.STRINGS["stat"](
@@ -891,7 +1307,6 @@ async def process_update(update: dict, host_url: str):
                     config.bot_stats["requests"],
                     config.bot_stats["tiktok_downloads"],
                     len(config.active_users),
-                    db_status,
                 ),
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
@@ -913,7 +1328,12 @@ async def process_update(update: dict, host_url: str):
                 buttons.append([config.CLOSE_BUTTON])
                 await send_message(
                     chat_id,
-                    f"<blockquote>🆔 <b>Sender ID</b></blockquote>\n<blockquote>🆔 User ID: <code>{ruid}</code>\n👤 Name: <code>{rname}</code></blockquote>",
+                    (
+                        f"<blockquote>🆔 <b>Sender ID</b></blockquote>\n"
+                        f"<blockquote>┌─ 🆔 User ID: <code>{ruid}</code>\n"
+                        f"├─ 👤 Name: <code>{rname}</code>\n"
+                        f"└─ 📅 Est. Reg: <code>{estimate_reg_date(ruid)}</code></blockquote>"
+                    ),
                     parse_mode="HTML",
                     reply_markup={"inline_keyboard": buttons},
                     reply_to_message_id=msg_id,
@@ -922,71 +1342,51 @@ async def process_update(update: dict, host_url: str):
                 await send_chat_action(chat_id, "typing")
                 target = args[1] if args[1].startswith("@") else f"@{args[1]}"
                 res = await tg_api("getChat", {"chat_id": target})
+                cached = await database.lookup_user_by_username(target)
+
+                merged_profile = dict(cached or {})
                 if res and res.get("ok"):
-                    chat = res["result"]
-                    asyncio.create_task(database.save_user(chat))
-                    c_name = html.escape(chat.get("first_name") or chat.get("title") or "Unknown")
-                    c_type = html.escape(chat.get("type", "unknown").title())
-                    c_bio = chat.get("bio") or chat.get("description") or ""
-                    bio_line = f"\n📝 Bio: <i>{html.escape(c_bio[:120])}</i>" if c_bio else ""
-                    buttons = []
-                    c_btn = copy_button("📋 Copy ID", str(chat["id"]))
-                    if c_btn:
-                        buttons.append([c_btn])
-                    if chat.get("username"):
-                        buttons.append([{"text": "🔗 Open Profile", "url": f"https://t.me/{chat['username']}", "style": "primary"}])
-                    buttons.append([config.CLOSE_BUTTON])
+                    chat_res = res["result"]
+                    merged_profile.update({k: v for k, v in chat_res.items() if v is not None})
+                    await database.save_user(merged_profile)
+
+                if merged_profile and (merged_profile.get("id") or merged_profile.get("user_id")):
+                    card, buttons = format_profile_card("Lookup Result", merged_profile)
+                    photo_id = merged_profile.get("photo_id")
+                    if photo_id:
+                        await send_chat_action(chat_id, "upload_photo")
+                        p_res = await tg_api(
+                            "sendPhoto",
+                            {
+                                "chat_id": chat_id,
+                                "photo": photo_id,
+                                "caption": card,
+                                "parse_mode": "HTML",
+                                "reply_parameters": reply_params(msg_id),
+                                "reply_markup": {"inline_keyboard": buttons},
+                            },
+                        )
+                        if p_res and p_res.get("ok"):
+                            return
                     await send_message(
                         chat_id,
-                        (
-                            f"<blockquote>🔍 <b>Lookup Result</b></blockquote>\n"
-                            f"<blockquote>🆔 ID: <code>{chat['id']}</code>\n"
-                            f"👤 Name: <code>{c_name}</code>\n"
-                            f"📌 Type: <code>{c_type}</code>{bio_line}</blockquote>"
-                        ),
+                        card,
                         parse_mode="HTML",
                         reply_markup={"inline_keyboard": buttons},
                         reply_to_message_id=msg_id,
                     )
                 else:
-                    cached = await database.lookup_user_by_username(target)
-                    if cached:
-                        uid = cached.get("id") or cached.get("user_id")
-                        full_n = f"{cached.get('first_name', '')} {cached.get('last_name', '')}".strip() or cached.get("title") or target
-                        prem = cached.get("is_premium")
-                        prem_str = "✅" if prem is True else ("❌" if prem is False else "🔒 Bot API Limit")
-                        buttons = []
-                        c_btn = copy_button("📋 Copy ID", str(uid))
-                        if c_btn:
-                            buttons.append([c_btn])
-                        if cached.get("username"):
-                            buttons.append([{"text": "💬 Open Profile", "url": f"https://t.me/{cached['username']}", "style": "primary"}])
-                        buttons.append([config.CLOSE_BUTTON])
-                        await send_message(
-                            chat_id,
-                            (
-                                f"<blockquote>🔍 <b>Saved Lookup Result</b></blockquote>\n"
-                                f"<blockquote>🆔 ID: <code>{uid}</code>\n"
-                                f"👤 Name: <code>{html.escape(full_n)}</code>\n"
-                                f"🏷️ User: {html.escape(target)}\n"
-                                f"⭐ Prem: {prem_str}</blockquote>"
-                            ),
-                            parse_mode="HTML",
-                            reply_markup={"inline_keyboard": buttons},
-                            reply_to_message_id=msg_id,
-                        )
-                    else:
-                        await send_message(
-                            chat_id,
-                            (
-                                f"<blockquote>❌ <b>Cannot Resolve {html.escape(target)}</b></blockquote>\n"
-                                f"<blockquote>Telegram Bot API only allows looking up <b>public channels/groups</b> or users saved via <b>/user</b>.\n"
-                                f"💡 Send <b>/user</b> to select &amp; save any private user first!</blockquote>"
-                            ),
-                            parse_mode="HTML",
-                            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
-                            reply_to_message_id=msg_id,
-                        )
+                    await send_message(
+                        chat_id,
+                        (
+                            f"<blockquote>❌ <b>Not Found: {html.escape(target)}</b></blockquote>\n"
+                            f"<blockquote>Could not find this handle right now.\n"
+                            f"💡 Use <b>/user</b> or <b>/chat</b> to inspect any private user or group.</blockquote>"
+                        ),
+                        parse_mode="HTML",
+                        reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                        reply_to_message_id=msg_id,
+                    )
             else:
                 await send_message(
                     chat_id,
@@ -1006,7 +1406,7 @@ async def process_update(update: dict, host_url: str):
 
             status_res = await send_message(
                 chat_id,
-                "<blockquote>🔎 <b>Fetching &amp; saving user details...</b></blockquote>",
+                "<blockquote>🔎 <b>Loading user profile...</b></blockquote>",
                 parse_mode="HTML",
                 reply_markup=config.HIDE_KEYBOARD,
                 reply_to_message_id=msg_id,
@@ -1016,92 +1416,76 @@ async def process_update(update: dict, host_url: str):
             if shared_obj and shared_obj.get("user_id"):
                 shared_user_id = shared_obj["user_id"]
                 await send_chat_action(chat_id, "typing")
+                existing = await database.lookup_user_by_id(shared_user_id) or {}
                 res = await tg_api("getChat", {"chat_id": shared_user_id})
                 chat_info = res["result"] if (res and res.get("ok")) else {}
 
-                first_name = chat_info.get("first_name") or shared_obj.get("first_name") or ""
-                last_name = chat_info.get("last_name") or shared_obj.get("last_name") or ""
-                full_name = f"{first_name} {last_name}".strip() or "Hidden Name"
-                username = chat_info.get("username") or shared_obj.get("username") or ""
-                bio = chat_info.get("bio") or ""
+                first_name = chat_info.get("first_name") or shared_obj.get("first_name") or existing.get("first_name") or ""
+                last_name = chat_info.get("last_name") or shared_obj.get("last_name") or existing.get("last_name") or ""
+                username = chat_info.get("username") or shared_obj.get("username") or existing.get("username") or ""
+                bio = chat_info.get("bio") or existing.get("bio") or ""
+                lang = existing.get("language_code") or "N/A"
+                photo_list = shared_obj.get("photo") or []
+                photo_id = photo_list[-1].get("file_id") if photo_list else existing.get("photo_id")
 
                 prem_val = await resolve_premium_status(shared_user_id, chat_id, chat_info)
-                prem_display = "✅" if prem_val is True else ("❌" if prem_val is False else "🔒 Bot API Limit")
+                if prem_val is None and "is_premium" in existing:
+                    prem_val = existing["is_premium"]
 
-                uname_display = f"@{html.escape(username)}" if username else "None"
-                bio_line = f"\n📝 Bio: <i>{html.escape(bio[:120])}</i>" if bio else ""
-                profile_link = (
-                    f"https://t.me/{html.escape(username, quote=True)}"
-                    if username
-                    else f"tg://user?id={shared_user_id}"
-                )
+                profile_data = {
+                    "id": shared_user_id,
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "username": username or None,
+                    "language_code": None if lang == "N/A" else lang,
+                    "is_premium": prem_val,
+                    "is_bot": existing.get("is_bot"),
+                    "bio": bio,
+                    "photo_id": photo_id,
+                    "est_reg": estimate_reg_date(shared_user_id),
+                    "type": "private",
+                }
 
-                info = (
-                    f"<blockquote>🔍 <b>Shared User Info</b></blockquote>\n"
-                    f"<blockquote>🆔 ID: <code>{shared_user_id}</code>\n"
-                    f"👤 Name: <a href=\"{profile_link}\">{html.escape(full_name)}</a>\n"
-                    f"🏷️ User: {uname_display}\n"
-                    f"⭐ Prem: {prem_display}{bio_line}</blockquote>"
-                )
+                card, buttons = format_profile_card("Shared User Info", profile_data)
 
                 log_text = (
-                    f"<blockquote>📥 <b>Saved User to Cloud DB</b></blockquote>\n"
-                    f"<blockquote>🆔 ID: <code>{shared_user_id}</code>\n"
-                    f"👤 Name: <code>{html.escape(full_name)}</code>\n"
-                    f"🏷️ User: {uname_display}\n"
-                    f"⭐ Prem: {prem_display}</blockquote>"
+                    f"<blockquote>👤 <b>User Profile Logged</b></blockquote>\n"
+                    f"<blockquote>┌─ 🆔 ID: <code>{shared_user_id}</code>\n"
+                    f"├─ 👤 Name: <code>{html.escape((first_name + ' ' + last_name).strip() or 'Hidden')}</code>\n"
+                    f"└─ 🏷️ User: {'@' + html.escape(username) if username else 'None'}</blockquote>"
                 )
-                await database.save_user(
-                    {
-                        "id": shared_user_id,
-                        "first_name": first_name,
-                        "last_name": last_name,
-                        "username": username or None,
-                        "is_premium": prem_val,
-                        "bio": bio,
-                    },
-                    log_to_group_text=log_text,
-                )
+                await database.save_user(profile_data, log_to_group_text=log_text)
 
-                buttons = []
-                c_btn = copy_button("📋 Copy User ID", str(shared_user_id))
-                if c_btn:
-                    buttons.append([c_btn])
-                if username:
-                    buttons.append([{"text": "💬 Open Profile", "url": f"https://t.me/{username}", "style": "primary"}])
-                buttons.append([config.CLOSE_BUTTON])
-
-                photo_list = shared_obj.get("photo") or []
-                if photo_list:
-                    photo_id = photo_list[-1].get("file_id")
-                    if photo_id:
-                        await send_chat_action(chat_id, "upload_photo")
-                        photo_payload = {
+                if photo_id:
+                    await send_chat_action(chat_id, "upload_photo")
+                    p_res = await tg_api(
+                        "sendPhoto",
+                        {
                             "chat_id": chat_id,
                             "photo": photo_id,
-                            "caption": info,
+                            "caption": card,
                             "parse_mode": "HTML",
                             "reply_parameters": reply_params(msg_id),
                             "reply_markup": {"inline_keyboard": buttons},
-                        }
-                        p_res = await tg_api("sendPhoto", photo_payload)
-                        if p_res and p_res.get("ok"):
-                            if status_msg_id:
-                                await delete_message(chat_id, status_msg_id)
-                            return
+                        },
+                    )
+                    if p_res and p_res.get("ok"):
+                        if status_msg_id:
+                            await delete_message(chat_id, status_msg_id)
+                        return
 
                 if status_msg_id:
                     await edit_message_text(
                         chat_id,
                         status_msg_id,
-                        info,
+                        card,
                         parse_mode="HTML",
                         reply_markup={"inline_keyboard": buttons},
                     )
                 else:
                     await send_message(
                         chat_id,
-                        info,
+                        card,
                         parse_mode="HTML",
                         reply_markup={"inline_keyboard": buttons},
                         reply_to_message_id=msg_id,
@@ -1113,7 +1497,7 @@ async def process_update(update: dict, host_url: str):
             shared_chat_id = cs.get("chat_id")
             status_res = await send_message(
                 chat_id,
-                "<blockquote>🔎 <b>Fetching chat details...</b></blockquote>",
+                "<blockquote>🔎 <b>Loading chat details...</b></blockquote>",
                 parse_mode="HTML",
                 reply_markup=config.HIDE_KEYBOARD,
                 reply_to_message_id=msg_id,
@@ -1122,74 +1506,57 @@ async def process_update(update: dict, host_url: str):
 
             if shared_chat_id:
                 await send_chat_action(chat_id, "typing")
+                existing = await database.lookup_user_by_id(shared_chat_id) or {}
                 res = await tg_api("getChat", {"chat_id": shared_chat_id})
                 chat_info = res["result"] if (res and res.get("ok")) else {}
-                title = chat_info.get("title") or cs.get("title") or "Hidden Chat"
-                username = chat_info.get("username") or cs.get("username") or ""
-                ctype = chat_info.get("type") or ("Channel" if cs.get("request_id") == 202 else "Group")
-                desc = chat_info.get("description") or ""
-                desc_line = f"\n📝 Info: <i>{html.escape(desc[:120])}</i>" if desc else ""
-                uname_display = f"@{html.escape(username)}" if username else "Private (No Username)"
-
-                info = (
-                    f"<blockquote>💬 <b>Shared Chat Info</b></blockquote>\n"
-                    f"<blockquote>🆔 ID: <code>{shared_chat_id}</code>\n"
-                    f"📛 Title: <code>{html.escape(title)}</code>\n"
-                    f"📌 Type: <code>{html.escape(ctype.title())}</code>\n"
-                    f"🏷️ Handle: {uname_display}{desc_line}</blockquote>"
-                )
-
-                await database.save_user(
-                    {
-                        "id": shared_chat_id,
-                        "first_name": title,
-                        "username": username or None,
-                        "type": ctype,
-                        "bio": desc,
-                    }
-                )
-
-                buttons = []
-                c_btn = copy_button("📋 Copy Chat ID", str(shared_chat_id))
-                if c_btn:
-                    buttons.append([c_btn])
-                if username:
-                    buttons.append([{"text": "🔗 Open Chat", "url": f"https://t.me/{username}", "style": "primary"}])
-                buttons.append([config.CLOSE_BUTTON])
-
+                title = chat_info.get("title") or cs.get("title") or existing.get("first_name") or "Hidden Chat"
+                username = chat_info.get("username") or cs.get("username") or existing.get("username") or ""
+                ctype = chat_info.get("type") or ("channel" if cs.get("request_id") == 202 else "group")
+                desc = chat_info.get("description") or existing.get("bio") or ""
                 photo_list = cs.get("photo") or []
-                if photo_list:
-                    photo_id = photo_list[-1].get("file_id")
-                    if photo_id:
-                        await send_chat_action(chat_id, "upload_photo")
-                        p_res = await tg_api(
-                            "sendPhoto",
-                            {
-                                "chat_id": chat_id,
-                                "photo": photo_id,
-                                "caption": info,
-                                "parse_mode": "HTML",
-                                "reply_parameters": reply_params(msg_id),
-                                "reply_markup": {"inline_keyboard": buttons},
-                            },
-                        )
-                        if p_res and p_res.get("ok"):
-                            if status_msg_id:
-                                await delete_message(chat_id, status_msg_id)
-                            return
+                photo_id = photo_list[-1].get("file_id") if photo_list else existing.get("photo_id")
+
+                profile_data = {
+                    "id": shared_chat_id,
+                    "first_name": title,
+                    "username": username or None,
+                    "type": ctype,
+                    "bio": desc,
+                    "photo_id": photo_id,
+                }
+                await database.save_user(profile_data)
+                card, buttons = format_profile_card("Shared Chat Info", profile_data)
+
+                if photo_id:
+                    await send_chat_action(chat_id, "upload_photo")
+                    p_res = await tg_api(
+                        "sendPhoto",
+                        {
+                            "chat_id": chat_id,
+                            "photo": photo_id,
+                            "caption": card,
+                            "parse_mode": "HTML",
+                            "reply_parameters": reply_params(msg_id),
+                            "reply_markup": {"inline_keyboard": buttons},
+                        },
+                    )
+                    if p_res and p_res.get("ok"):
+                        if status_msg_id:
+                            await delete_message(chat_id, status_msg_id)
+                        return
 
                 if status_msg_id:
                     await edit_message_text(
                         chat_id,
                         status_msg_id,
-                        info,
+                        card,
                         parse_mode="HTML",
                         reply_markup={"inline_keyboard": buttons},
                     )
                 else:
                     await send_message(
                         chat_id,
-                        info,
+                        card,
                         parse_mode="HTML",
                         reply_markup={"inline_keyboard": buttons},
                         reply_to_message_id=msg_id,
@@ -1232,9 +1599,9 @@ async def process_update(update: dict, host_url: str):
                     chat_id,
                     (
                         f"<blockquote>🔗 <b>Short Link Unshortened</b></blockquote>\n"
-                        f"<blockquote>🔀 Hops: <code>{res_u['hops']}</code>\n"
-                        f"📡 Status: <code>{res_u['status']}</code>\n"
-                        f"🎯 Final URL:\n<code>{html.escape(final_url)}</code></blockquote>"
+                        f"<blockquote>┌─ 🔀 Redirects: <code>{res_u['hops']}</code>\n"
+                        f"├─ 📡 Status: <code>{res_u['status']}</code>\n"
+                        f"└─ 🎯 Target:\n<code>{html.escape(final_url)}</code></blockquote>"
                     ),
                     parse_mode="HTML",
                     reply_markup={"inline_keyboard": buttons},
@@ -1267,32 +1634,32 @@ async def process_update(update: dict, host_url: str):
                 m_type = "📷 Photo Detected"
                 file_type_name = "photo"
                 size_str = format_size(file_obj.get("file_size"))
-                m_extra = f"\n📐 Res: <code>{file_obj.get('width')}x{file_obj.get('height')}</code>\n📊 Size: <code>{size_str}</code>"
+                m_extra = f"\n├─ 📐 Res: <code>{file_obj.get('width')}x{file_obj.get('height')}</code>\n├─ 📊 Size: <code>{size_str}</code>"
             elif msg.get("video"):
                 file_obj = msg["video"]
                 m_type = "🎬 Video Detected"
                 file_type_name = "video"
                 size_str = format_size(file_obj.get("file_size"))
                 m_extra = (
-                    f"\n📐 Res: <code>{file_obj.get('width')}x{file_obj.get('height')}</code>"
-                    f"\n⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>"
-                    f"\n📊 Size: <code>{size_str}</code>"
+                    f"\n├─ 📐 Res: <code>{file_obj.get('width')}x{file_obj.get('height')}</code>"
+                    f"\n├─ ⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>"
+                    f"\n├─ 📊 Size: <code>{size_str}</code>"
                 )
             elif msg.get("animation"):
                 file_obj = msg["animation"]
                 m_type = "🎞️ GIF Detected"
                 file_type_name = "gif"
                 size_str = format_size(file_obj.get("file_size"))
-                m_extra = f"\n📛 Name: <code>{html.escape(file_obj.get('file_name') or 'Animation')}</code>\n📊 Size: <code>{size_str}</code>"
+                m_extra = f"\n├─ 📛 Name: <code>{html.escape(file_obj.get('file_name') or 'Animation')}</code>\n├─ 📊 Size: <code>{size_str}</code>"
             elif msg.get("sticker"):
                 file_obj = msg["sticker"]
                 m_type = "🎭 Sticker Detected"
                 file_type_name = "sticker"
                 size_str = format_size(file_obj.get("file_size"))
                 m_extra = (
-                    f"\n📦 Set: <code>{html.escape(file_obj.get('set_name') or 'None')}</code>"
-                    f"\n😀 Emoji: <code>{html.escape(file_obj.get('emoji') or 'N/A')}</code>"
-                    f"\n📊 Size: <code>{size_str}</code>"
+                    f"\n├─ 📦 Set: <code>{html.escape(file_obj.get('set_name') or 'None')}</code>"
+                    f"\n├─ 😀 Emoji: <code>{html.escape(file_obj.get('emoji') or 'N/A')}</code>"
+                    f"\n├─ 📊 Size: <code>{size_str}</code>"
                 )
             elif msg.get("document"):
                 file_obj = msg["document"]
@@ -1301,22 +1668,22 @@ async def process_update(update: dict, host_url: str):
                 size_str = format_size(file_obj.get("file_size"))
                 mime = html.escape(file_obj.get("mime_type") or "unknown")
                 m_extra = (
-                    f"\n📛 Name: <code>{html.escape(file_obj.get('file_name') or 'Document')}</code>"
-                    f"\n🧩 MIME: <code>{mime}</code>"
-                    f"\n📊 Size: <code>{size_str}</code>"
+                    f"\n├─ 📛 Name: <code>{html.escape(file_obj.get('file_name') or 'Document')}</code>"
+                    f"\n├─ 🧩 MIME: <code>{mime}</code>"
+                    f"\n├─ 📊 Size: <code>{size_str}</code>"
                 )
             elif msg.get("audio"):
                 file_obj = msg["audio"]
                 m_type = "🎵 Audio Detected"
                 file_type_name = "audio"
                 size_str = format_size(file_obj.get("file_size"))
-                m_extra = f"\n⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>\n📊 Size: <code>{size_str}</code>"
+                m_extra = f"\n├─ ⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>\n├─ 📊 Size: <code>{size_str}</code>"
             elif msg.get("voice"):
                 file_obj = msg["voice"]
                 m_type = "🎤 Voice Detected"
                 file_type_name = "voice"
                 size_str = format_size(file_obj.get("file_size"))
-                m_extra = f"\n⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>\n📊 Size: <code>{size_str}</code>"
+                m_extra = f"\n├─ ⏳ Duration: <code>{file_obj.get('duration', 0)}s</code>\n├─ 📊 Size: <code>{size_str}</code>"
 
             browser_direct_link = ""
             share_deep_link = ""
@@ -1355,9 +1722,9 @@ async def process_update(update: dict, host_url: str):
 
             final_message += (
                 f"<blockquote>✨ <b>{m_type}</b></blockquote>\n"
-                f"<blockquote>🆔 File ID: <code>{html.escape(m_id)}</code>\n"
-                f"🔑 Unique ID: <code>{html.escape(m_uid)}</code>{m_extra}\n"
-                f"🔗 Direct Link: <code>{html.escape(browser_direct_link)}</code></blockquote>\n"
+                f"<blockquote>┌─ 🆔 File ID: <code>{html.escape(m_id)}</code>\n"
+                f"├─ 🔑 Unique ID: <code>{html.escape(m_uid)}</code>{m_extra}\n"
+                f"└─ 🔗 Direct Link: <code>{html.escape(browser_direct_link)}</code></blockquote>\n"
             )
             copy_row = []
             c_fid = copy_button("📋 Copy File ID", m_id)
@@ -1391,7 +1758,7 @@ async def process_update(update: dict, host_url: str):
         lookups = [e for e in entities if e.get("type") in ("mention", "url")]
         if lookups:
             await send_chat_action(chat_id, "typing")
-            lookup_results = ""
+            found_profiles = []
             failed_targets = []
             processed_targets = set()
 
@@ -1413,71 +1780,77 @@ async def process_update(update: dict, host_url: str):
                 if target.startswith("@") and target not in processed_targets:
                     processed_targets.add(target)
                     res = await tg_api("getChat", {"chat_id": target})
+                    cached = await database.lookup_user_by_username(target)
+                    merged = dict(cached or {})
                     if res and res.get("ok"):
-                        chat = res["result"]
-                        asyncio.create_task(database.save_user(chat))
-                        c_name = html.escape(chat.get("first_name") or chat.get("title") or target)
-                        c_type = html.escape(chat.get("type", "unknown").title())
-                        lookup_results += (
-                            f"👤 <b>{c_name}</b>\n"
-                            f"🆔 ID: <code>{chat['id']}</code>\n"
-                            f"📌 Type: <code>{c_type}</code>\n"
-                            f"🏷️ User: {html.escape(target)}\n\n"
-                        )
-                        if chat.get("username"):
-                            if chat.get("type") == "private":
-                                is_bot = target.endswith("bot")
-                                btn_label = (
-                                    f"🤖 Start {chat.get('first_name', 'Bot')}"
-                                    if is_bot
-                                    else f"💬 Message {chat.get('first_name', 'User')}"
-                                )
-                                inline_buttons.append(
-                                    [{"text": btn_label, "url": f"https://t.me/{chat['username']}", "style": "primary"}]
-                                )
-                            else:
-                                btn_label = "📢 Join Channel" if chat.get("type") == "channel" else "👥 Join Group"
-                                inline_buttons.append(
-                                    [{"text": btn_label, "url": f"https://t.me/{chat['username']}", "style": "primary"}]
-                                )
-                    else:
-                        cached = await database.lookup_user_by_username(target)
-                        if cached:
-                            c_name = html.escape(
-                                f"{cached.get('first_name', '')} {cached.get('last_name', '')}".strip()
-                                or cached.get("title")
-                                or target
-                            )
-                            uid = cached.get("id") or cached.get("user_id")
-                            prem_val = cached.get("is_premium")
-                            prem_str = "✅" if prem_val is True else ("❌" if prem_val is False else "🔒 Bot API Limit")
-                            lookup_results += (
-                                f"👤 <b>{c_name}</b>\n"
-                                f"🆔 ID: <code>{uid}</code>\n"
-                                f"⭐ Prem: {prem_str}\n"
-                                f"🏷️ User: {html.escape(target)}\n\n"
-                            )
-                            if cached.get("username"):
-                                is_bot = target.endswith("bot")
-                                btn_label = (
-                                    f"🤖 Start {cached.get('first_name', 'Bot')}"
-                                    if is_bot
-                                    else f"💬 Message {cached.get('first_name', 'User')}"
-                                )
-                                inline_buttons.append(
-                                    [{"text": btn_label, "url": f"https://t.me/{cached['username']}", "style": "primary"}]
-                                )
-                        else:
-                            failed_targets.append(target)
+                        chat_res = res["result"]
+                        merged.update({k: v for k, v in chat_res.items() if v is not None})
+                        await database.save_user(merged)
 
-            if lookup_results:
-                final_message += f"<blockquote>🔍 <b>Auto Lookup</b></blockquote>\n<blockquote expandable>{lookup_results.strip()}</blockquote>\n"
+                    if merged and (merged.get("id") or merged.get("user_id")):
+                        found_profiles.append((target, merged))
+                    else:
+                        failed_targets.append(target)
+
+            if len(found_profiles) == 1 and not final_message and not failed_targets:
+                _, prof = found_profiles[0]
+                card, prof_buttons = format_profile_card("Profile Lookup", prof)
+                photo_id = prof.get("photo_id")
+                if photo_id:
+                    await send_chat_action(chat_id, "upload_photo")
+                    p_res = await tg_api(
+                        "sendPhoto",
+                        {
+                            "chat_id": chat_id,
+                            "photo": photo_id,
+                            "caption": card,
+                            "parse_mode": "HTML",
+                            "reply_parameters": reply_params(msg_id),
+                            "reply_markup": {"inline_keyboard": prof_buttons},
+                        },
+                    )
+                    if p_res and p_res.get("ok"):
+                        return
+                await send_message(
+                    chat_id,
+                    card,
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": prof_buttons},
+                    reply_to_message_id=msg_id,
+                )
+                return
+
+            if found_profiles:
+                lookup_blocks = []
+                for target, prof in found_profiles:
+                    uid = prof.get("id") or prof.get("user_id")
+                    full_n = f"{prof.get('first_name', '')} {prof.get('last_name', '')}".strip() or prof.get("title") or target
+                    ctype = (prof.get("type") or "private").title()
+                    lang = prof.get("language_code") or "N/A"
+                    prem_val = prof.get("is_premium")
+                    prem_str = "✅" if prem_val is True else ("❌" if prem_val is False else "🔒 Private")
+                    est_reg = prof.get("est_reg") or estimate_reg_date(uid)
+                    extra_line = f"📌 Type: <code>{html.escape(ctype)}</code>" if ctype.lower() != "private" else f"🌐 Lang: <code>{html.escape(str(lang))}</code> • ⭐ Prem: {prem_str} • 📅 <code>{est_reg}</code>"
+                    lookup_blocks.append(
+                        f"👤 <b>{html.escape(full_n)}</b>\n"
+                        f"🆔 ID: <code>{uid}</code> • 🏷️ {html.escape(target)}\n"
+                        f"{extra_line}"
+                    )
+                    if prof.get("username"):
+                        if ctype.lower() == "private":
+                            is_bot = target.endswith("bot")
+                            btn_label = f"🤖 Start {prof.get('first_name', 'Bot')}" if is_bot else f"💬 Message {prof.get('first_name', 'User')}"
+                        else:
+                            btn_label = "📢 Join Channel" if ctype.lower() == "channel" else "👥 Join Group"
+                        inline_buttons.append([{"text": btn_label, "url": f"https://t.me/{prof['username']}", "style": "primary"}])
+
+                final_message += f"<blockquote>🔍 <b>Auto Lookup</b></blockquote>\n<blockquote expandable>" + "\n\n".join(lookup_blocks) + "</blockquote>\n"
+
             if failed_targets:
                 failed_list = ", ".join(f"<code>{html.escape(t)}</code>" for t in failed_targets)
                 final_message += (
-                    f"<blockquote>⚠️ <b>Restricted / Not Found:</b> {failed_list}\n"
-                    f"ℹ️ Telegram Bot API only allows auto-lookup for <b>public channels, groups</b>, or users saved via <b>/user</b>.\n"
-                    f"💡 Send <b>/user</b> to save a private user into Cloud DB first.</blockquote>\n"
+                    f"<blockquote>❌ <b>Not Found:</b> {failed_list}\n"
+                    f"💡 Use <b>/user</b> or <b>/chat</b> to inspect any private user or group.</blockquote>\n"
                 )
 
         if final_message:
