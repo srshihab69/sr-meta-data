@@ -137,35 +137,32 @@ def images_to_pdf_bytes(images_bytes: list, footer_text: str = "Powered by Nexus
                 rgba = img.convert("RGBA")
                 bg = Image.new("RGB", rgba.size, (255, 255, 255))
                 bg.paste(rgba, mask=rgba.split()[3])
-                rgb_img = bg
+                pil_images.append(bg)
             else:
-                rgb_img = img.convert("RGB")
-
-            if footer_text:
-                w, h = rgb_img.size
-                footer_h = max(36, int(w * 0.055))
-                canvas = Image.new("RGB", (w, h + footer_h), (248, 250, 252))
-                canvas.paste(rgb_img, (0, 0))
-
-                draw = ImageDraw.Draw(canvas)
-                draw.line([(0, h), (w, h)], fill=(220, 225, 230), width=max(1, footer_h // 25))
-
-                font_size = max(12, int(footer_h * 0.42))
-                font = _get_footer_font(font_size)
-                bbox = draw.textbbox((0, 0), footer_text, font=font)
-                text_w = bbox[2] - bbox[0]
-                text_h = bbox[3] - bbox[1]
-                text_x = (w - text_w) // 2
-                text_y = h + (footer_h - text_h) // 2 - bbox[1]
-                draw.text((text_x, text_y), footer_text, fill=(100, 116, 139), font=font)
-
-                rgb_img = canvas
-
-            pil_images.append(rgb_img)
+                pil_images.append(img.convert("RGB"))
         except Exception:
             continue
     if not pil_images:
         return b""
+
+    if footer_text:
+        last_img = pil_images[-1]
+        w, h = last_img.size
+        footer_h = max(36, int(w * 0.055))
+        canvas = Image.new("RGB", (w, h + footer_h), (255, 255, 255))
+        canvas.paste(last_img, (0, 0))
+
+        draw = ImageDraw.Draw(canvas)
+        font_size = max(12, int(footer_h * 0.42))
+        font = _get_footer_font(font_size)
+        bbox = draw.textbbox((0, 0), footer_text, font=font)
+        text_w = bbox[2] - bbox[0]
+        text_h = bbox[3] - bbox[1]
+        text_x = (w - text_w) // 2
+        text_y = h + (footer_h - text_h) // 2 - bbox[1]
+        draw.text((text_x, text_y), footer_text, fill=(156, 163, 175), font=font)
+        pil_images[-1] = canvas
+
     buf = io.BytesIO()
     first = pil_images[0]
     rest = pil_images[1:]
