@@ -1,12 +1,15 @@
+import asyncio
 import io
 import ipaddress
 import socket
 from urllib.parse import quote, urljoin, urlparse
 
+import edge_tts
 from gtts import gTTS
 from PIL import Image
 import qrcode
 
+import config
 from telegram_api import get_session
 
 SHORTENER_DOMAINS = (
@@ -133,6 +136,46 @@ def tts_to_mp3_bytes(text: str, lang: str = "en") -> bytes:
     return buf.getvalue()
 
 
+def _has_bengali(text: str) -> bool:
+    return any("\u0980" <= ch <= "\u09FF" for ch in text)
+
+
+async def generate_styled_tts(text: str, style_id: str) -> tuple:
+    style_cfg = next((s for s in config.TTS_STYLES if s["id"] == style_id), config.TTS_STYLES[0])
+    is_bn = _has_bengali(text)
+    voice = style_cfg["voice"]
+    if voice == "auto_male":
+        voice = "bn-BD-PradeepNeural" if is_bn else "en-US-AndrewMultilingualNeural"
+    elif voice == "auto_female":
+        voice = "bn-BD-NabanitaNeural" if is_bn else "en-US-JennyNeural"
+
+    try:
+        comm = edge_tts.Communicate(
+            text,
+            voice,
+            rate=style_cfg["rate"],
+            pitch=style_cfg["pitch"],
+        )
+        chunks = []
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                chunks.append(chunk["data"])
+        audio_bytes = b"".join(chunks)
+        if audio_bytes:
+            return audio_bytes, style_cfg["label"]
+    except Exception:
+        pass
+
+    fallback_lang = style_cfg["fallback_lang"]
+    if fallback_lang == "auto":
+        fallback_lang = "bn" if is_bn else "en"
+    try:
+        audio_bytes = await asyncio.to_thread(tts_to_mp3_bytes, text, fallback_lang)
+        return audio_bytes, f"{style_cfg['label']} (Fallback)"
+    except Exception:
+        return None, style_cfg["label"]
+
+
 async def translate_text(text: str, target_lang: str = "bn"):
     session = get_session()
     if session is None:
@@ -142,7 +185,7 @@ async def translate_text(text: str, target_lang: str = "bn"):
         f"?client=gtx&sl=auto&tl={quote(target_lang)}&dt=t&q={quote(text)}"
     )
     try:
-        async with session.get(url) as resp:
+        async with session.get(url, headers={"User-Agent": "Mozilla/5.0"}) as resp:
             if resp.status != 200:
                 return None, None
             data = await resp.json(content_type=None)
