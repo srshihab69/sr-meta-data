@@ -29,7 +29,6 @@ async def web_index(request: web.Request) -> web.Response:
             "status": "online",
             "bot": config.BOT_NAME,
             "username": f"@{config.bot_state['username']}" if config.bot_state["username"] else "unknown",
-            "db": "firebase_rtdb" if database.is_db_enabled() else "memory",
             "uptime": format_uptime(time.time() - config.bot_stats["start_time"]),
             "python": platform.python_version(),
         }
