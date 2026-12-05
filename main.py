@@ -1,6 +1,5 @@
 import asyncio
 import hmac
-import html
 import logging
 import platform
 import time
@@ -12,6 +11,7 @@ import database
 from downloader import proxy_telegram_file
 from handlers import process_update
 from telegram_api import close_session, format_uptime, init_session, tg_api
+import vault
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,76 +38,20 @@ async def web_index(request: web.Request) -> web.Response:
 async def web_media_viewer(request: web.Request) -> web.Response:
     filename = request.match_info.get("filename", "")
     media_data = await database.get_media(filename)
+    return await vault.render_web_viewer(request, filename, media_data)
 
-    if not media_data or not media_data.get("fileId"):
-        expired_html = f"""<!DOCTYPE html>
-<html>
-<head>
-    <title>Link Expired - {config.BOT_NAME}</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <style>
-        body {{ font-family: 'Segoe UI', Arial, sans-serif; background: radial-gradient(circle at top, #1e293b, #090d16); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; padding: 15px; box-sizing: border-box; }}
-        .container {{ text-align: center; max-width: 500px; width: 100%; background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(12px); padding: 28px; border-radius: 16px; border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 10px 30px rgba(0,0,0,0.5); }}
-        p {{ color: #94a3b8; font-size: 15px; line-height: 1.6; }}
-    </style>
-</head>
-<body>
-    <div class="container">
-        <h3>❌ Link Expired or Not Found</h3>
-        <p>This media link has expired or is invalid. Please send the link or media to {config.BOT_NAME} again to generate a fresh link.</p>
-    </div>
-</body>
-</html>"""
-        return web.Response(text=expired_html, status=404, content_type="text/html")
 
-    file_type = media_data.get("fileType", "file")
-    safe_file = html.escape(filename, quote=True)
-    stream_url = f"/dl/{safe_file}"
-    download_url = f"/dl/{safe_file}?download=1"
-    file_size = html.escape(media_data.get("size", "N/A"))
-
-    if file_type in ("photo", "sticker", "gif"):
-        media_html = f'<img src="{stream_url}" alt="Media Viewer" style="max-width: 100%; max-height: 60vh; border-radius: 10px; object-fit: contain;" />'
-    elif file_type == "video":
-        media_html = f'<video src="{stream_url}" controls autoplay playsinline style="max-width: 100%; max-height: 60vh; border-radius: 10px; outline: none;"></video>'
-    elif file_type in ("audio", "voice"):
-        media_html = f'<audio src="{stream_url}" controls autoplay style="width: 100%; margin: 20px 0;"></audio>'
-    else:
-        media_html = '<p style="color: #94a3b8;">Document or file ready for download.</p>'
-
-    viewer_html = f"""<!DOCTYPE html>
-<html>
-<head>
-    <title>View Media - {config.BOT_NAME}</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <style>
-        body {{ font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: radial-gradient(circle at top, #1e293b, #090d16); color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 15px; box-sizing: border-box; }}
-        .container {{ text-align: center; max-width: 560px; width: 100%; background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(12px); padding: 24px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 12px 35px rgba(0,0,0,0.6); }}
-        .badge {{ display: inline-block; background: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }}
-        .media-box {{ margin: 15px 0; display: flex; justify-content: center; align-items: center; background: #090d16; border-radius: 12px; padding: 12px; min-height: 200px; border: 1px solid rgba(255,255,255,0.05); }}
-        .download-btn {{ display: inline-block; background: linear-gradient(135deg, #38bdf8, #0284c7); color: #fff; padding: 12px 26px; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 10px; margin-top: 12px; transition: transform 0.15s, opacity 0.15s; box-shadow: 0 4px 15px rgba(56, 189, 248, 0.35); }}
-        .download-btn:hover {{ transform: translateY(-1px); opacity: 0.95; }}
-        .footer {{ margin-top: 16px; font-size: 12px; color: #64748b; }}
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="badge">{html.escape(file_type)} • {file_size}</div>
-        <h3 style="margin: 4px 0 8px 0; color: #f8fafc;">✨ Media Viewer</h3>
-        <div class="media-box">
-            {media_html}
-        </div>
-        <a href="{download_url}" class="download-btn" download>📥 Download File</a>
-        <div class="footer">Powered by {config.BOT_NAME}</div>
-    </div>
-</body>
-</html>"""
-    return web.Response(text=viewer_html, status=200, content_type="text/html")
+async def web_media_unlock(request: web.Request) -> web.Response:
+    filename = request.match_info.get("filename", "")
+    media_data = await database.get_media(filename)
+    return await vault.handle_web_unlock(request, filename, media_data)
 
 
 async def web_media_proxy(request: web.Request) -> web.StreamResponse:
     filename = request.match_info.get("filename", "")
     media_data = await database.get_media(filename)
+    if not await vault.is_web_stream_authorized(request, filename, media_data):
+        return web.Response(text="Unauthorized or Expired", status=403)
     return await proxy_telegram_file(request, filename, media_data)
 
 
@@ -227,6 +171,7 @@ def create_app() -> web.Application:
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", web_index)
     app.router.add_get("/sr/{filename}", web_media_viewer)
+    app.router.add_post("/sr/{filename}", web_media_unlock)
     app.router.add_get("/dl/{filename}", web_media_proxy)
     app.router.add_post("/api/webhook", web_webhook)
     return app
