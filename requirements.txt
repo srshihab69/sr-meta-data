@@ -5,3 +5,4 @@ qrcode>=7.4.2
 gTTS>=2.5.0
 edge-tts>=7.0.0
 google-auth>=2.29.0
+imageio-ffmpeg>=0.5.1
