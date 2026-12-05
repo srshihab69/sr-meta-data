@@ -1,10 +1,12 @@
 import asyncio
+import glob
 import html
 import json
 import logging
 import os
 import re
 import time
+import uuid
 from urllib.parse import quote
 
 import aiohttp
@@ -77,19 +79,22 @@ def _get_cookie_file() -> str:
         return ""
 
 
-def _build_ydl_opts(fmt: str, flat: bool = False) -> dict:
+def _build_ydl_opts(fmt: str, flat: bool = False, outtmpl: str = None) -> dict:
     opts = {
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
-        "skip_download": True,
+        "skip_download": outtmpl is None,
         "format": fmt,
         "extractor_args": {
             "youtube": {
-                "player_client": ["android", "ios", "web"],
+                "player_client": ["tv", "android_vr", "mweb", "web"],
             }
         },
     }
+    if outtmpl is not None:
+        opts["outtmpl"] = outtmpl
+        opts["max_filesize"] = config.MAX_UPLOAD_BYTES
     if flat:
         opts["extract_flat"] = True
     cookie_file = _get_cookie_file()
@@ -100,17 +105,52 @@ def _build_ydl_opts(fmt: str, flat: bool = False) -> dict:
 
 def _extract_ytdlp_info(url: str, audio_only: bool = False) -> dict:
     if audio_only:
-        fmt = "bestaudio[protocol^=http][ext=m4a]/bestaudio[protocol^=http]/bestaudio/best"
+        fmt = "bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]/bestaudio/best"
     else:
         fmt = (
-            "best[protocol^=http][ext=mp4][vcodec!=none][acodec!=none][filesize<45M]/"
-            "best[protocol^=http][ext=mp4][vcodec!=none][acodec!=none][height<=480]/"
-            "best[protocol^=http][ext=mp4][vcodec!=none][acodec!=none]/"
+            "best[ext=mp4][vcodec!=none][acodec!=none][filesize<45M]/"
+            "18/"
             "best[ext=mp4][vcodec!=none][acodec!=none]/"
-            "best[protocol^=http]/best"
+            "best[vcodec!=none][acodec!=none]/"
+            "best"
         )
     with yt_dlp.YoutubeDL(_build_ydl_opts(fmt)) as ydl:
         return ydl.extract_info(url, download=False)
+
+
+def _download_ytdlp_file(url: str, audio_only: bool = False) -> tuple:
+    uid = uuid.uuid4().hex[:10]
+    outtmpl = f"/tmp/nm_{uid}.%(ext)s"
+    if audio_only:
+        fmt = "bestaudio[ext=m4a][filesize<45M]/bestaudio[filesize<45M]/bestaudio[ext=m4a]/bestaudio/18"
+    else:
+        fmt = (
+            "best[ext=mp4][vcodec!=none][acodec!=none][filesize<45M]/"
+            "18/"
+            "best[ext=mp4][vcodec!=none][acodec!=none]/"
+            "best[vcodec!=none][acodec!=none]"
+        )
+    try:
+        with yt_dlp.YoutubeDL(_build_ydl_opts(fmt, outtmpl=outtmpl)) as ydl:
+            info = ydl.extract_info(url, download=True)
+        files = glob.glob(f"/tmp/nm_{uid}.*")
+        if not files:
+            return None, info
+        filepath = files[0]
+        if os.path.getsize(filepath) > config.MAX_UPLOAD_BYTES:
+            os.remove(filepath)
+            return None, info
+        with open(filepath, "rb") as f:
+            data = f.read()
+        os.remove(filepath)
+        return data, info
+    except Exception:
+        for leftover in glob.glob(f"/tmp/nm_{uid}.*"):
+            try:
+                os.remove(leftover)
+            except Exception:
+                pass
+        return None, None
 
 
 def _ytdlp_search_sync(query: str, limit: int = 5) -> list:
@@ -205,9 +245,17 @@ async def test_tiktok_api() -> tuple:
     session = get_session()
     if session is None:
         return False, "No Session"
+    sample = "https://www.tiktok.com/@tiktok/video/7106594312292453675"
     try:
-        async with session.get("https://www.tikwm.com/", headers={"User-Agent": "Mozilla/5.0"}) as resp:
-            return resp.status in (200, 301, 302), f"HTTP {resp.status}"
+        async with session.get(
+            f"https://www.tikwm.com/api/?url={quote(sample, safe='')}",
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        ) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                if isinstance(data, dict) and "code" in data:
+                    return True, "API OK"
+            return False, f"HTTP {resp.status}"
     except Exception as exc:
         return False, config.redact_secret(str(exc))[:30]
 
@@ -313,6 +361,7 @@ async def handle_video_download(chat_id: int, msg: dict, text: str, audio_only: 
             url_matches[0] if url_matches else text.strip()
         )
         is_tiktok = "tiktok.com" in target_url.lower() or "vm.tiktok.com" in target_url.lower()
+        is_youtube = "youtube.com" in target_url.lower() or "youtu.be" in target_url.lower()
         if is_tiktok and "?" in target_url:
             target_url = target_url.split("?", 1)[0]
 
@@ -336,7 +385,7 @@ async def handle_video_download(chat_id: int, msg: dict, text: str, audio_only: 
                     f"https://www.tikwm.com/api/?url={quote(target_url, safe='')}",
                     headers=headers,
                 ) as api_resp:
-                    api_data = await api_resp.json()
+                    api_data = await api_resp.json(content_type=None)
                 data = api_data.get("data") if api_data and api_data.get("code") == 0 else None
                 if data:
                     images = (data.get("images") or []) if not audio_only else []
@@ -389,7 +438,7 @@ async def handle_video_download(chat_id: int, msg: dict, text: str, audio_only: 
                 chat_id,
                 (
                     f"<blockquote>⚠️ <b>Could not extract direct stream.</b></blockquote>\n"
-                    f"<blockquote>🔗 Open directly via the link below or try another video.</blockquote>"
+                    f"<blockquote>🔗 Open directly via the link below.</blockquote>"
                 ),
                 parse_mode="HTML",
                 reply_markup={
@@ -479,52 +528,64 @@ async def handle_video_download(chat_id: int, msg: dict, text: str, audio_only: 
                 f"└─ 📥 <b>By:</b> {buyer_html}</blockquote>"
             )
 
-        await update_status(video_title[:50], "Connecting to media stream...", 35)
+        await update_status(video_title[:50], "Downloading media stream...", 40)
         await send_chat_action(chat_id, chat_action_name)
 
-        dl_start = time.time()
-        chunks = []
-        received_bytes = 0
+        media_bytes = None
         oversized = False
         known_mb = None
 
-        async with session.get(video_download_url, headers=stream_headers) as video_resp:
-            if video_resp.status not in (200, 206):
-                raise RuntimeError(f"Video stream error: {video_resp.status}")
+        if not is_youtube:
+            try:
+                dl_start = time.time()
+                chunks = []
+                received_bytes = 0
+                async with session.get(video_download_url, headers=stream_headers) as video_resp:
+                    if video_resp.status in (200, 206):
+                        ctype = (video_resp.headers.get("Content-Type") or "").lower()
+                        if "mpegurl" not in ctype and "text/html" not in ctype:
+                            content_length = int(video_resp.headers.get("Content-Length") or 0)
+                            if content_length > config.MAX_UPLOAD_BYTES:
+                                oversized = True
+                                known_mb = content_length / (1024 * 1024)
+                            else:
+                                last_reported = 40.0
+                                async for chunk in video_resp.content.iter_chunked(65536):
+                                    received_bytes += len(chunk)
+                                    if received_bytes > config.MAX_UPLOAD_BYTES:
+                                        oversized = True
+                                        known_mb = (content_length or received_bytes) / (1024 * 1024)
+                                        chunks.clear()
+                                        break
+                                    chunks.append(chunk)
+                                    if content_length > 0:
+                                        dl_percent = 40.0 + (received_bytes / content_length) * 40.0
+                                        if dl_percent - last_reported >= 8.0:
+                                            last_reported = dl_percent
+                                            cur_mb = received_bytes / (1024 * 1024)
+                                            tot_mb = content_length / (1024 * 1024)
+                                            dl_elapsed = max(time.time() - dl_start, 0.1)
+                                            speed_mb = (received_bytes / (1024 * 1024)) / dl_elapsed
+                                            await update_status(
+                                                video_title[:50],
+                                                f"Downloading ({cur_mb:.1f} / {tot_mb:.1f} MB)...",
+                                                dl_percent,
+                                                f"{speed_mb:.1f} MB/s",
+                                            )
+                                            await send_chat_action(chat_id, chat_action_name)
+                                if not oversized and chunks:
+                                    media_bytes = b"".join(chunks)
+            except Exception:
+                media_bytes = None
 
-            ctype = (video_resp.headers.get("Content-Type") or "").lower()
-            if "mpegurl" in ctype or "text/html" in ctype:
-                raise RuntimeError("Invalid stream content type")
-
-            content_length = int(video_resp.headers.get("Content-Length") or 0)
-            if content_length > config.MAX_UPLOAD_BYTES:
-                oversized = True
-                known_mb = content_length / (1024 * 1024)
-            else:
-                last_reported = 35.0
-                async for chunk in video_resp.content.iter_chunked(65536):
-                    received_bytes += len(chunk)
-                    if received_bytes > config.MAX_UPLOAD_BYTES:
-                        oversized = True
-                        known_mb = (content_length or received_bytes) / (1024 * 1024)
-                        chunks.clear()
-                        break
-                    chunks.append(chunk)
-                    if content_length > 0:
-                        dl_percent = 35.0 + (received_bytes / content_length) * 45.0
-                        if dl_percent - last_reported >= 7.0:
-                            last_reported = dl_percent
-                            cur_mb = received_bytes / (1024 * 1024)
-                            tot_mb = content_length / (1024 * 1024)
-                            dl_elapsed = max(time.time() - dl_start, 0.1)
-                            speed_mb = (received_bytes / (1024 * 1024)) / dl_elapsed
-                            await update_status(
-                                video_title[:50],
-                                f"Downloading ({cur_mb:.1f} / {tot_mb:.1f} MB)...",
-                                dl_percent,
-                                f"{speed_mb:.1f} MB/s",
-                            )
-                            await send_chat_action(chat_id, chat_action_name)
+        if media_bytes is None and not oversized:
+            await update_status(video_title[:50], "Fetching via direct engine...", 65)
+            media_bytes, dl_info = await asyncio.to_thread(_download_ytdlp_file, target_url, audio_only)
+            if media_bytes is None and dl_info:
+                fsize = dl_info.get("filesize") or dl_info.get("filesize_approx") or 0
+                if fsize > config.MAX_UPLOAD_BYTES:
+                    oversized = True
+                    known_mb = fsize / (1024 * 1024)
 
         if oversized:
             if status_msg_id:
@@ -550,7 +611,24 @@ async def handle_video_download(chat_id: int, msg: dict, text: str, audio_only: 
             config.bot_stats["tiktok_downloads"] += 1
             return
 
-        media_bytes = b"".join(chunks)
+        if not media_bytes:
+            if status_msg_id:
+                await delete_message(chat_id, status_msg_id)
+            buttons = []
+            if video_download_url:
+                buttons.append([{"text": "📥 Direct Stream Link", "url": video_download_url, "style": "success"}])
+            buttons.append([{"text": "🔗 Watch Original Link", "url": target_url, "style": "primary"}])
+            buttons.append([config.CLOSE_BUTTON])
+            await send_message(
+                chat_id,
+                build_caption("External Stream")
+                + "\n<blockquote>⚠️ <b>Direct upload restricted by platform.</b> Use the link buttons below!</blockquote>",
+                parse_mode="HTML",
+                reply_markup={"inline_keyboard": buttons},
+                reply_to_message_id=msg_id,
+            )
+            return
+
         size_in_mb = len(media_bytes) / (1024 * 1024)
 
         await update_status(video_title[:50], "Uploading to Telegram...", 94)
