@@ -2,6 +2,7 @@ import asyncio
 import base64
 import glob
 import html
+import importlib.util
 import io
 import logging
 import os
@@ -14,6 +15,7 @@ import edge_tts
 from gtts import gTTS
 
 import config
+import database
 from telegram_api import (
     answer_callback_query,
     delete_message,
@@ -26,107 +28,173 @@ from telegram_api import (
     tg_api,
 )
 
+
+def _load_ai_limit():
+    try:
+        import ai_limit
+        return ai_limit
+    except ImportError:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai-limit.py")
+        if os.path.exists(path):
+            spec = importlib.util.spec_from_file_location("ai_limit", path)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        return None
+
+
+ai_limit = _load_ai_limit()
+
 logger = logging.getLogger("nexusmeta")
 
 ai_sessions = {}
+ai_threads_cache = {}
 tts_sessions = {}
 tr_sessions = {}
 gif_sessions = {}
-last_ai_replies = {}
-last_ai_codes = {}
 
-AI_MODES = {
-    "general": {
-        "label": "💬 Smart Pro",
-        "prompt": (
-            "You are NexusMeta AI, an intelligent, friendly, and highly skilled assistant built into NexusMeta X. "
-            "If anyone asks your name, who you are, or what AI this is, ALWAYS state clearly that your name is NexusMeta AI. "
-            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
-            "You are also an expert software developer and coder. Reply in the same language the user uses (Bengali, Banglish, English, etc.). "
-            "Provide accurate, clear, well-structured answers."
-        ),
-    },
-    "coding": {
-        "label": "👨‍💻 Coding Expert",
-        "prompt": (
-            "You are NexusMeta AI (Coding Expert Edition), a senior principal software engineer and architect. "
-            "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
-            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
-            "Write clean, production-ready, bug-free code with best practices across Python, JavaScript, TypeScript, C++, Go, HTML/CSS, and SQL. "
-            "Remember all previous messages in the conversation and debug step-by-step."
-        ),
-    },
-    "writer": {
-        "label": "✍️ Writer & Bio",
-        "prompt": (
-            "You are NexusMeta AI (Creative Writer Edition). "
-            "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
-            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
-            "Write engaging social captions, scripts, bios, stories, and professional emails in Bengali, Banglish, or English."
-        ),
-    },
-    "tutor": {
-        "label": "📚 Study Tutor",
-        "prompt": (
-            "You are NexusMeta AI (Study Tutor Edition). "
-            "If anyone asks your name or identity, ALWAYS answer that you are NexusMeta AI. "
-            "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
-            "Explain complex topics simply step by step with clear examples."
-        ),
-    },
-}
+MAX_SAVED_THREADS = 3
+
+AI_SYSTEM_PROMPT = (
+    "You are NexusMeta AI, an intelligent, friendly, and highly skilled assistant built into NexusMeta X. "
+    "If anyone asks your name, who you are, or what AI this is, ALWAYS state clearly that your name is NexusMeta AI. "
+    "Never mention Gemini, Google, Groq, OpenAI, or any third-party AI provider name. "
+    "You are also a senior software engineer and coding expert. Write clean, bug-free, production-ready code. "
+    "Reply in the same language the user uses (Bengali, Banglish, English, Hindi, Arabic, etc.). "
+    "When the user asks about anything from their previous chats or prompts, search the SAVED PAST CHATS context provided below and answer accurately."
+)
+
+TTS_MAIN_KEYS = ("bd", "en", "hi", "ar")
 
 TTS_LANGS = {
     "bd": {
         "label": "🇧🇩 Bangla",
         "name": "Bangla",
         "fallback": "bn",
-        "hint": "বাংলা টেক্সট পাঠান (শুধু বাংলা অক্ষর সাপোর্ট করবে)",
         "voices": [
-            {"id": "bd_f", "label": "👩 Bangla Girl", "voice": "bn-BD-NabanitaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "bd_m", "label": "👨 Bangla Boy", "voice": "bn-BD-PradeepNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "bd_in", "label": "🌸 Soft Girl", "voice": "bn-IN-TanishaaNeural", "rate": "+0%", "pitch": "+2Hz", "style": "success"},
-            {"id": "bd_deep", "label": "🎙️ Deep Heavy", "voice": "bn-BD-PradeepNeural", "rate": "-8%", "pitch": "-16Hz", "style": "primary"},
-            {"id": "bd_cute", "label": "🧸 Sweet Pitch", "voice": "bn-BD-NabanitaNeural", "rate": "+5%", "pitch": "+18Hz", "style": "success"},
-            {"id": "bd_calm", "label": "🌙 Calm Story", "voice": "bn-BD-PradeepNeural", "rate": "-16%", "pitch": "-6Hz", "style": "success"},
+            {"id": "bd_1", "label": "👩 Bangla Girl", "voice": "bn-BD-NabanitaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "bd_2", "label": "👨 Bangla Boy", "voice": "bn-BD-PradeepNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "bd_3", "label": "🌸 Soft Girl", "voice": "bn-IN-TanishaaNeural", "rate": "+0%", "pitch": "+2Hz", "style": "success"},
+            {"id": "bd_4", "label": "🎙️ Deep Heavy", "voice": "bn-BD-PradeepNeural", "rate": "-10%", "pitch": "-16Hz", "style": "primary"},
+            {"id": "bd_5", "label": "🧸 Sweet Pitch", "voice": "bn-BD-NabanitaNeural", "rate": "+5%", "pitch": "+18Hz", "style": "success"},
+            {"id": "bd_6", "label": "🌙 Calm Story", "voice": "bn-BD-PradeepNeural", "rate": "-18%", "pitch": "-6Hz", "style": "success"},
+            {"id": "bd_7", "label": "⚡ Fast Energetic", "voice": "bn-BD-NabanitaNeural", "rate": "+22%", "pitch": "+6Hz", "style": "primary"},
+            {"id": "bd_8", "label": "📻 News Anchor", "voice": "bn-IN-BashkarNeural", "rate": "+4%", "pitch": "-4Hz", "style": "primary"},
+            {"id": "bd_9", "label": "🎭 Dramatic Tone", "voice": "bn-BD-PradeepNeural", "rate": "-6%", "pitch": "-10Hz", "style": "success"},
+            {"id": "bd_10", "label": "✨ Clear Studio", "voice": "bn-BD-NabanitaNeural", "rate": "-4%", "pitch": "+3Hz", "style": "success"},
         ],
     },
     "en": {
         "label": "🇺🇸 English",
         "name": "English",
         "fallback": "en",
-        "hint": "Send English text (Latin characters only)",
         "voices": [
-            {"id": "en_f", "label": "👩 US Girl", "voice": "en-US-JennyNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "en_m", "label": "👨 US Boy", "voice": "en-US-AndrewMultilingualNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "en_uk", "label": "🇬🇧 UK Girl", "voice": "en-GB-SoniaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
-            {"id": "en_deep", "label": "🎙️ Deep Heavy", "voice": "en-US-AndrewMultilingualNeural", "rate": "-8%", "pitch": "-16Hz", "style": "primary"},
-            {"id": "en_fast", "label": "⚡ Fast Energy", "voice": "en-US-JennyNeural", "rate": "+24%", "pitch": "+6Hz", "style": "success"},
-            {"id": "en_calm", "label": "🌙 Calm Story", "voice": "en-US-AndrewMultilingualNeural", "rate": "-16%", "pitch": "-6Hz", "style": "success"},
+            {"id": "en_1", "label": "👩 US Girl", "voice": "en-US-JennyNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "en_2", "label": "👨 US Boy", "voice": "en-US-AndrewMultilingualNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "en_3", "label": "🇬🇧 UK Girl", "voice": "en-GB-SoniaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "en_4", "label": "🇬🇧 UK Gentleman", "voice": "en-GB-RyanNeural", "rate": "+0%", "pitch": "-4Hz", "style": "primary"},
+            {"id": "en_5", "label": "🎙️ Deep Heavy", "voice": "en-US-AndrewMultilingualNeural", "rate": "-10%", "pitch": "-16Hz", "style": "primary"},
+            {"id": "en_6", "label": "🌙 Calm Story", "voice": "en-US-AriaNeural", "rate": "-14%", "pitch": "-4Hz", "style": "success"},
+            {"id": "en_7", "label": "⚡ Fast Energy", "voice": "en-US-JennyNeural", "rate": "+24%", "pitch": "+6Hz", "style": "primary"},
+            {"id": "en_8", "label": "🧸 Sweet Cheerful", "voice": "en-US-AnaNeural", "rate": "+4%", "pitch": "+12Hz", "style": "success"},
+            {"id": "en_9", "label": "📻 Podcast Host", "voice": "en-US-GuyNeural", "rate": "+2%", "pitch": "-6Hz", "style": "primary"},
+            {"id": "en_10", "label": "🇦🇺 Aussie Natural", "voice": "en-AU-NatashaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
         ],
     },
     "hi": {
         "label": "🇮🇳 Hindi",
         "name": "Hindi",
         "fallback": "hi",
-        "hint": "हिन्दी टेक्स्ट भेजें (Devanagari script)",
         "voices": [
-            {"id": "hi_f", "label": "👩 Hindi Girl", "voice": "hi-IN-SwaraNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "hi_m", "label": "👨 Hindi Boy", "voice": "hi-IN-MadhurNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "hi_deep", "label": "🎙️ Deep Voice", "voice": "hi-IN-MadhurNeural", "rate": "-8%", "pitch": "-14Hz", "style": "success"},
-            {"id": "hi_sweet", "label": "🧸 Sweet Voice", "voice": "hi-IN-SwaraNeural", "rate": "+5%", "pitch": "+16Hz", "style": "success"},
+            {"id": "hi_1", "label": "👩 Hindi Girl", "voice": "hi-IN-SwaraNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "hi_2", "label": "👨 Hindi Boy", "voice": "hi-IN-MadhurNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "hi_3", "label": "🎙️ Deep Heavy", "voice": "hi-IN-MadhurNeural", "rate": "-10%", "pitch": "-15Hz", "style": "primary"},
+            {"id": "hi_4", "label": "🧸 Sweet Tone", "voice": "hi-IN-SwaraNeural", "rate": "+5%", "pitch": "+15Hz", "style": "success"},
+            {"id": "hi_5", "label": "🌙 Calm Story", "voice": "hi-IN-MadhurNeural", "rate": "-16%", "pitch": "-6Hz", "style": "success"},
+            {"id": "hi_6", "label": "⚡ Fast Energy", "voice": "hi-IN-SwaraNeural", "rate": "+22%", "pitch": "+5Hz", "style": "primary"},
+            {"id": "hi_7", "label": "📻 News Clear", "voice": "hi-IN-MadhurNeural", "rate": "+4%", "pitch": "-2Hz", "style": "success"},
+            {"id": "hi_8", "label": "🌸 Soft Natural", "voice": "hi-IN-SwaraNeural", "rate": "-5%", "pitch": "+4Hz", "style": "success"},
         ],
     },
     "ar": {
         "label": "🇸🇦 Arabic",
         "name": "Arabic",
         "fallback": "ar",
-        "hint": "أرسل النص العربي الآن",
         "voices": [
-            {"id": "ar_f", "label": "👩 Arabic Girl", "voice": "ar-SA-ZariyahNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "ar_m", "label": "👨 Arabic Boy", "voice": "ar-SA-HamedNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
-            {"id": "ar_deep", "label": "🎙️ Deep Voice", "voice": "ar-SA-HamedNeural", "rate": "-8%", "pitch": "-14Hz", "style": "success"},
-            {"id": "ar_calm", "label": "🌙 Calm Voice", "voice": "ar-SA-ZariyahNeural", "rate": "-14%", "pitch": "-6Hz", "style": "success"},
+            {"id": "ar_1", "label": "👩 Arabic Girl", "voice": "ar-SA-ZariyahNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ar_2", "label": "👨 Arabic Boy", "voice": "ar-SA-HamedNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ar_3", "label": "🇪🇬 Egyptian Girl", "voice": "ar-EG-SalmaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "ar_4", "label": "🇪🇬 Egyptian Boy", "voice": "ar-EG-ShakirNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ar_5", "label": "🎙️ Deep Heavy", "voice": "ar-SA-HamedNeural", "rate": "-10%", "pitch": "-14Hz", "style": "primary"},
+            {"id": "ar_6", "label": "🌙 Calm Story", "voice": "ar-SA-ZariyahNeural", "rate": "-14%", "pitch": "-6Hz", "style": "success"},
+            {"id": "ar_7", "label": "⚡ Fast Clear", "voice": "ar-SA-ZariyahNeural", "rate": "+20%", "pitch": "+4Hz", "style": "primary"},
+            {"id": "ar_8", "label": "🇦🇪 Gulf Voice", "voice": "ar-AE-FatimaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+        ],
+    },
+    "ur": {
+        "label": "🇵🇰 Urdu",
+        "name": "Urdu",
+        "fallback": "ur",
+        "voices": [
+            {"id": "ur_1", "label": "👩 Urdu Girl", "voice": "ur-PK-UzmaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ur_2", "label": "👨 Urdu Boy", "voice": "ur-PK-AsadNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ur_3", "label": "🎙️ Deep Story", "voice": "ur-PK-AsadNeural", "rate": "-10%", "pitch": "-12Hz", "style": "success"},
+            {"id": "ur_4", "label": "🌙 Calm Soft", "voice": "ur-PK-UzmaNeural", "rate": "-12%", "pitch": "+2Hz", "style": "success"},
+        ],
+    },
+    "es": {
+        "label": "🇪🇸 Spanish",
+        "name": "Spanish",
+        "fallback": "es",
+        "voices": [
+            {"id": "es_1", "label": "👩 Spanish Girl", "voice": "es-ES-ElviraNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "es_2", "label": "👨 Spanish Boy", "voice": "es-ES-AlvaroNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "es_3", "label": "🇲🇽 Mexican Girl", "voice": "es-MX-DaliaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "success"},
+            {"id": "es_4", "label": "🎙️ Deep Host", "voice": "es-ES-AlvaroNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
+        ],
+    },
+    "fr": {
+        "label": "🇫🇷 French",
+        "name": "French",
+        "fallback": "fr",
+        "voices": [
+            {"id": "fr_1", "label": "👩 French Girl", "voice": "fr-FR-DeniseNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "fr_2", "label": "👨 French Boy", "voice": "fr-FR-HenriNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "fr_3", "label": "🌙 Calm Soft", "voice": "fr-FR-DeniseNeural", "rate": "-12%", "pitch": "+0Hz", "style": "success"},
+            {"id": "fr_4", "label": "🎙️ Deep Story", "voice": "fr-FR-HenriNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
+        ],
+    },
+    "de": {
+        "label": "🇩🇪 German",
+        "name": "German",
+        "fallback": "de",
+        "voices": [
+            {"id": "de_1", "label": "👩 German Girl", "voice": "de-DE-KatjaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "de_2", "label": "👨 German Boy", "voice": "de-DE-ConradNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "de_3", "label": "🌙 Calm Voice", "voice": "de-DE-KatjaNeural", "rate": "-12%", "pitch": "+0Hz", "style": "success"},
+            {"id": "de_4", "label": "🎙️ Deep Voice", "voice": "de-DE-ConradNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
+        ],
+    },
+    "ja": {
+        "label": "🇯🇵 Japanese",
+        "name": "Japanese",
+        "fallback": "ja",
+        "voices": [
+            {"id": "ja_1", "label": "👩 Japanese Girl", "voice": "ja-JP-NanamiNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ja_2", "label": "👨 Japanese Boy", "voice": "ja-JP-KeitaNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ja_3", "label": "🧸 Sweet Anime", "voice": "ja-JP-NanamiNeural", "rate": "+6%", "pitch": "+14Hz", "style": "success"},
+            {"id": "ja_4", "label": "🎙️ Deep Voice", "voice": "ja-JP-KeitaNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
+        ],
+    },
+    "ko": {
+        "label": "🇰🇷 Korean",
+        "name": "Korean",
+        "fallback": "ko",
+        "voices": [
+            {"id": "ko_1", "label": "👩 Korean Girl", "voice": "ko-KR-SunHiNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ko_2", "label": "👨 Korean Boy", "voice": "ko-KR-InJoonNeural", "rate": "+0%", "pitch": "+0Hz", "style": "primary"},
+            {"id": "ko_3", "label": "🌙 Soft Tone", "voice": "ko-KR-SunHiNeural", "rate": "-10%", "pitch": "+2Hz", "style": "success"},
+            {"id": "ko_4", "label": "🎙️ Deep Tone", "voice": "ko-KR-InJoonNeural", "rate": "-8%", "pitch": "-12Hz", "style": "success"},
         ],
     },
 }
@@ -167,20 +235,33 @@ def _has_arabic(text: str) -> bool:
     return any("\u0600" <= ch <= "\u06FF" for ch in text)
 
 
-def _has_latin(text: str) -> bool:
-    return any(("A" <= ch <= "Z") or ("a" <= ch <= "z") for ch in text)
+def _has_japanese(text: str) -> bool:
+    return any(("\u3040" <= ch <= "\u30FF") or ("\u4E00" <= ch <= "\u9FFF") for ch in text)
 
 
-def _validate_tts_language(lang_code: str, text: str) -> bool:
-    if lang_code == "bd":
-        return _has_bengali(text)
-    if lang_code == "hi":
-        return _has_hindi(text)
-    if lang_code == "ar":
-        return _has_arabic(text)
-    if lang_code == "en":
-        return _has_latin(text) and not _has_bengali(text) and not _has_hindi(text) and not _has_arabic(text)
-    return True
+def _has_korean(text: str) -> bool:
+    return any("\uAC00" <= ch <= "\uD7AF" for ch in text)
+
+
+def _detect_text_lang(text: str, preferred_lang: str) -> str:
+    if _has_bengali(text):
+        return "bd"
+    if _has_hindi(text):
+        return "hi"
+    if _has_arabic(text):
+        return "ur" if preferred_lang == "ur" else "ar"
+    if _has_korean(text):
+        return "ko"
+    if _has_japanese(text):
+        return "ja"
+    if preferred_lang in TTS_LANGS:
+        return preferred_lang
+    return "en"
+
+
+def _make_bar(pct: int, width: int = 10) -> str:
+    filled = min(width, max(0, round((pct / 100) * width)))
+    return f"[{'▓' * filled}{'░' * (width - filled)}]"
 
 
 async def _hide_buttons(chat_id: int, message_id: int):
@@ -197,47 +278,6 @@ async def _hide_buttons(chat_id: int, message_id: int):
         )
     except Exception:
         pass
-
-
-def _extract_code_blocks(md_text: str) -> list:
-    blocks = []
-    for m in re.finditer(r"```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```", md_text):
-        lang = (m.group(1) or "").strip().lower()
-        code = m.group(2).strip("\n")
-        if code.strip():
-            blocks.append((lang, code))
-    return blocks
-
-
-def _build_ai_reply_kb(user_id: int, codes: list) -> dict:
-    rows = []
-    if codes:
-        cur_row = []
-        for idx, (_, code) in enumerate(codes[:4]):
-            label = "📋 Copy Code" if len(codes) == 1 else f"📋 Copy Code #{idx + 1}"
-            if len(code) <= 256:
-                btn = {"text": label, "copy_text": {"text": code}, "style": "success"}
-            else:
-                btn = {"text": label, "callback_data": f"ais_ai_code:{idx}", "style": "success"}
-            cur_row.append(btn)
-            if len(cur_row) == 2:
-                rows.append(cur_row)
-                cur_row = []
-        if cur_row:
-            rows.append(cur_row)
-
-    rows.append(
-        [
-            {"text": "🔊 Listen Voice", "callback_data": "ais_ai_listen", "style": "success"},
-            {"text": "🧹 Clear Memory", "callback_data": "ais_ai_clear", "style": "primary"},
-        ]
-    )
-    rows.append(
-        [
-            {"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"},
-        ]
-    )
-    return {"inline_keyboard": rows}
 
 
 def _split_markdown_chunks(text: str, limit: int = 3200) -> list:
@@ -309,6 +349,61 @@ def md_to_tg_html(md_text: str) -> str:
         text = text.replace(f"\x00CODEBLOCK{idx}\x00", block_html)
 
     return text
+
+
+async def _load_user_threads(user_id: int) -> list:
+    if user_id in ai_threads_cache:
+        return ai_threads_cache[user_id]
+    threads = []
+    if database.is_db_enabled():
+        fetched = await database.fb_request("GET", f"ai_chats/{database.fb_key(user_id)}")
+        if isinstance(fetched, dict) and isinstance(fetched.get("threads"), list):
+            threads = fetched["threads"]
+        elif isinstance(fetched, list):
+            threads = [t for t in fetched if isinstance(t, dict)]
+    cleaned = []
+    for t in threads:
+        if isinstance(t, dict) and t.get("id"):
+            msgs = t.get("messages") if isinstance(t.get("messages"), list) else []
+            cleaned.append(
+                {
+                    "id": str(t["id"]),
+                    "title": str(t.get("title") or "Untitled Prompt")[:60],
+                    "messages": msgs[-16:],
+                    "updated_at": int(t.get("updated_at") or time.time()),
+                }
+            )
+    cleaned = cleaned[:MAX_SAVED_THREADS]
+    ai_threads_cache[user_id] = cleaned
+    return cleaned
+
+
+async def _save_user_threads(user_id: int, threads: list):
+    trimmed = threads[:MAX_SAVED_THREADS]
+    ai_threads_cache[user_id] = trimmed
+    if database.is_db_enabled():
+        await database.fb_request("PUT", f"ai_chats/{database.fb_key(user_id)}", {"threads": trimmed})
+
+
+async def _clear_user_threads(user_id: int):
+    ai_threads_cache[user_id] = []
+    if database.is_db_enabled():
+        await database.fb_request("DELETE", f"ai_chats/{database.fb_key(user_id)}")
+
+
+def _build_cross_chat_context(threads: list, active_thread_id: str) -> str:
+    other_threads = [t for t in threads if t.get("id") != active_thread_id and t.get("messages")]
+    if not other_threads:
+        return ""
+    blocks = []
+    for idx, t in enumerate(other_threads, 1):
+        lines = []
+        for m in t.get("messages", [])[-6:]:
+            role = "User" if m.get("role") == "user" else "NexusMeta AI"
+            snippet = str(m.get("content") or "")[:320].replace("\n", " ")
+            lines.append(f"{role}: {snippet}")
+        blocks.append(f"[Past Chat #{idx} - {t.get('title', 'Prompt')}]:\n" + "\n".join(lines))
+    return "\n\nSAVED PAST CHATS FOR MEMORY SEARCH:\n" + "\n\n".join(blocks)
 
 
 async def _call_gemini(history: list, system_prompt: str, image_bytes: bytes = None) -> str:
@@ -402,14 +497,14 @@ async def _call_groq(history: list, system_prompt: str) -> str:
     return ""
 
 
-async def ask_nexus_ai(history: list, system_prompt: str, image_bytes: bytes = None) -> tuple:
+async def ask_nexus_ai(history: list, system_prompt: str, image_bytes: bytes = None) -> str:
     reply = await _call_gemini(history, system_prompt, image_bytes=image_bytes)
     if reply:
-        return reply, "NexusMeta AI"
+        return reply
     reply = await _call_groq(history, system_prompt)
     if reply:
-        return reply, "NexusMeta AI"
-    return "", ""
+        return reply
+    return ""
 
 
 async def translate_text_pro(text: str, target_lang: str = "bn") -> tuple:
@@ -485,16 +580,35 @@ async def translate_text_pro(text: str, target_lang: str = "bn") -> tuple:
         f"You are a professional translator. Translate the user's text naturally and accurately into language code '{target_lang}'. "
         f"Return ONLY the translated text with no extra notes."
     )
-    ai_tr, _ = await ask_nexus_ai([{"role": "user", "content": text[:3000]}], ai_prompt)
+    ai_tr = await ask_nexus_ai([{"role": "user", "content": text[:3000]}], ai_prompt)
     if ai_tr:
         return ai_tr, "AI"
     return None, None
 
 
-async def synthesize_voice(text: str, voice_cfg: dict, fallback_lang: str) -> tuple:
+async def synthesize_voice(text: str, preferred_lang: str, style_idx: int = 0) -> tuple:
+    detected_lang = _detect_text_lang(text, preferred_lang)
+    pref_cfg = TTS_LANGS.get(preferred_lang, TTS_LANGS["en"])
+    pref_voice = pref_cfg["voices"][style_idx % len(pref_cfg["voices"])]
+
+    if detected_lang == preferred_lang:
+        voice_cfg = pref_voice
+        fallback_lang = pref_cfg["fallback"]
+    else:
+        det_cfg = TTS_LANGS.get(detected_lang, TTS_LANGS["en"])
+        det_voices = det_cfg["voices"]
+        chosen = det_voices[style_idx % len(det_voices)]
+        voice_cfg = {
+            "label": f"{pref_voice['label']}",
+            "voice": chosen["voice"],
+            "rate": pref_voice["rate"],
+            "pitch": pref_voice["pitch"],
+        }
+        fallback_lang = det_cfg["fallback"]
+
     try:
         comm = edge_tts.Communicate(
-            text[:1000],
+            text[:1200],
             voice_cfg["voice"],
             rate=voice_cfg["rate"],
             pitch=voice_cfg["pitch"],
@@ -505,7 +619,7 @@ async def synthesize_voice(text: str, voice_cfg: dict, fallback_lang: str) -> tu
                 chunks.append(chunk["data"])
         audio_bytes = b"".join(chunks)
         if audio_bytes:
-            return audio_bytes, voice_cfg["label"]
+            return audio_bytes, voice_cfg["label"], TTS_LANGS.get(detected_lang, pref_cfg)["name"]
     except Exception:
         pass
 
@@ -517,12 +631,12 @@ async def synthesize_voice(text: str, voice_cfg: dict, fallback_lang: str) -> tu
             return buf.getvalue()
 
         audio_bytes = await asyncio.to_thread(_gtts)
-        return audio_bytes, f"{voice_cfg['label']} (Fallback)"
+        return audio_bytes, f"{voice_cfg['label']}", TTS_LANGS.get(detected_lang, pref_cfg)["name"]
     except Exception:
-        return None, voice_cfg["label"]
+        return None, voice_cfg["label"], pref_cfg["name"]
 
 
-def _tts_lang_markup() -> dict:
+def _tts_main_lang_markup() -> dict:
     return {
         "inline_keyboard": [
             [
@@ -534,67 +648,88 @@ def _tts_lang_markup() -> dict:
                 {"text": "🇸🇦 Arabic", "callback_data": "ais_tts_lang:ar", "style": "primary"},
             ],
             [
+                {"text": "🌐 See More Languages", "callback_data": "ais_tts_all_langs", "style": "primary"},
+            ],
+            [
                 {"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"},
             ],
         ]
     }
 
 
-def _tts_voice_markup(lang_code: str, selected_voice_id: str) -> dict:
-    cfg = TTS_LANGS[lang_code]
+def _tts_all_langs_markup() -> dict:
     rows = []
     cur = []
-    for v in cfg["voices"]:
-        prefix = "✅ " if v["id"] == selected_voice_id else ""
-        cur.append(
-            {
-                "text": f"{prefix}{v['label']}",
-                "callback_data": f"ais_tts_style:{lang_code}:{v['id']}",
-                "style": "success" if v["id"] == selected_voice_id else v["style"],
-            }
-        )
+    for k, cfg in TTS_LANGS.items():
+        cur.append({"text": cfg["label"], "callback_data": f"ais_tts_lang:{k}", "style": "success" if k in TTS_MAIN_KEYS else "primary"})
         if len(cur) == 2:
             rows.append(cur)
             cur = []
     if cur:
         rows.append(cur)
-    rows.append(
-        [
-            {"text": "🔄 Switch Language", "callback_data": "ais_tts_home", "style": "primary"},
-            {"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"},
-        ]
-    )
+    rows.append([{"text": "🔙 Back", "callback_data": "ais_tts_home", "style": "primary"}])
+    rows.append([{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}])
     return {"inline_keyboard": rows}
 
 
-def _ai_panel_markup(mode: str, voice_on: bool) -> dict:
-    mode_rows = []
+def _tts_styles_markup(lang_code: str, page: int = 0) -> dict:
+    cfg = TTS_LANGS[lang_code]
+    voices = cfg["voices"]
+    per_page = 6
+    start = page * per_page
+    subset = voices[start : start + per_page]
+
+    rows = []
     cur = []
-    for m_key, m_info in AI_MODES.items():
-        mark = "✅ " if m_key == mode else ""
-        cur.append(
-            {
-                "text": f"{mark}{m_info['label']}",
-                "callback_data": f"ais_ai_mode:{m_key}",
-                "style": "success" if m_key == mode else "primary",
-            }
-        )
+    for v in subset:
+        cur.append({"text": v["label"], "callback_data": f"ais_tts_pick:{lang_code}:{v['id']}", "style": v["style"]})
         if len(cur) == 2:
-            mode_rows.append(cur)
+            rows.append(cur)
             cur = []
     if cur:
-        mode_rows.append(cur)
+        rows.append(cur)
 
-    v_label = "🔊 Voice Reply: ON" if voice_on else "🔇 Voice Reply: OFF"
-    v_style = "success" if voice_on else "primary"
-    mode_rows.append(
-        [
-            {"text": v_label, "callback_data": "ais_ai_voice_toggle", "style": v_style},
-            {"text": "🧹 Clear Memory", "callback_data": "ais_ai_clear", "style": "primary"},
+    if len(voices) > per_page:
+        if start + per_page < len(voices):
+            rows.append([{"text": "✨ See More Styles", "callback_data": f"ais_tts_vpage:{lang_code}:{page + 1}", "style": "primary"}])
+        else:
+            rows.append([{"text": "✨ Previous Styles", "callback_data": f"ais_tts_vpage:{lang_code}:0", "style": "primary"}])
+
+    rows.append([{"text": "🔙 Back", "callback_data": "ais_tts_home", "style": "primary"}])
+    rows.append([{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}])
+    return {"inline_keyboard": rows}
+
+
+def _tts_ready_markup(lang_code: str) -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "🔙 Back", "callback_data": f"ais_tts_styles:{lang_code}", "style": "primary"}],
+            [{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}],
         ]
-    )
-    mode_rows.append([{"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"}])
-    return {"inline_keyboard": mode_rows}
+    }
+
+
+def _tts_audio_done_markup() -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "🔙 Back", "callback_data": "ais_tts_restart", "style": "primary"}],
+            [{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}],
+        ]
+    }
+
+
+def _ai_three_buttons() -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "🗂️ Saved Prompts", "callback_data": "ais_ai_prompts", "style": "primary"},
+                {"text": "🧹 Clear Memory", "callback_data": "ais_ai_clear_ask", "style": "primary"},
+            ],
+            [
+                {"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"},
+            ],
+        ]
+    }
 
 
 def _tr_lang_markup(prefix: str = "ais_tr_lang") -> dict:
@@ -622,14 +757,22 @@ async def start_tts_studio(chat_id: int, msg_id: int, user_id: int):
     tr_sessions.pop(user_id, None)
     gif_sessions.pop(user_id, None)
     tts_sessions.pop(user_id, None)
+
+    limit_line = ""
+    if ai_limit:
+        u = await ai_limit.get_usage(user_id)
+        if not u["is_admin"]:
+            limit_line = f"\n📊 Daily Audio Quota: <code>{u['tts_used']}/{u['tts_limit']}</code>"
+
     await send_message(
         chat_id,
         (
             f"<blockquote>🎙️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n"
-            f"<blockquote>Select a language below to start generating AI voice notes:</blockquote>"
+            f"<blockquote>Supports 10+ languages &amp; auto-understands any text you send.{limit_line}\n\n"
+            f"👇 Select a language below:</blockquote>"
         ),
         parse_mode="HTML",
-        reply_markup=_tts_lang_markup(),
+        reply_markup=_tts_main_lang_markup(),
         reply_to_message_id=msg_id,
     )
 
@@ -639,22 +782,35 @@ async def start_ai_chat(chat_id: int, msg_id: int, user_id: int):
     tr_sessions.pop(user_id, None)
     gif_sessions.pop(user_id, None)
 
-    sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": None})
-    if sess.get("last_btn_msg_id"):
+    threads = await _load_user_threads(user_id)
+    sess = ai_sessions.get(user_id)
+    if sess and sess.get("last_btn_msg_id"):
         await _hide_buttons(chat_id, sess["last_btn_msg_id"])
-        sess["last_btn_msg_id"] = None
 
-    mode_label = AI_MODES[sess["mode"]]["label"]
+    active_thread_id = uuid.uuid4().hex[:8]
+    sess = {
+        "thread_id": active_thread_id,
+        "history": [],
+        "last_btn_msg_id": None,
+    }
+    ai_sessions[user_id] = sess
+
+    quota_line = ""
+    if ai_limit:
+        u = await ai_limit.get_usage(user_id)
+        if not u["is_admin"]:
+            quota_line = f"\n├─ 📊 Daily Limit: <code>{u['ai_used']}/{u['ai_limit']}</code>"
+
     res = await send_message(
         chat_id,
         (
             f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
-            f"<blockquote>┌─ 🧠 Mode: <code>{html.escape(mode_label)}</code>\n"
-            f"├─ 💾 Memory: <code>{len(sess['history']) // 2} turns saved</code>\n"
+            f"<blockquote>┌─ ⚡ Status: <code>Ready &amp; Listening</code>\n"
+            f"├─ 🗂️ Saved Prompts: <code>{len(threads)}/{MAX_SAVED_THREADS}</code>{quota_line}\n"
             f"└─ 💡 Send any question, code, or photo right here!</blockquote>"
         ),
         parse_mode="HTML",
-        reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
+        reply_markup=_ai_three_buttons(),
         reply_to_message_id=msg_id,
     )
     if res and res.get("ok"):
@@ -746,6 +902,16 @@ async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
     target_m = msg if (msg.get("video") or msg.get("animation")) else (msg.get("reply_to_message") or {})
     v_obj = target_m.get("video") or target_m.get("animation")
     if v_obj and v_obj.get("file_id"):
+        fsize = v_obj.get("file_size") or 0
+        if fsize > 20 * 1024 * 1024:
+            await send_message(
+                chat_id,
+                "<blockquote>⚠️ <b>Video Too Large!</b></blockquote>\n<blockquote>Telegram allows bots to process videos up to <b>20 MB</b>. Please send a smaller clip.</blockquote>",
+                parse_mode="HTML",
+                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+                reply_to_message_id=msg_id,
+            )
+            return
         gif_sessions[user_id] = {"file_id": v_obj["file_id"], "duration": v_obj.get("duration") or 0}
         await send_message(
             chat_id,
@@ -770,7 +936,7 @@ async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
         chat_id,
         (
             f"<blockquote>🎞️ <b>HD Video to GIF Mode</b></blockquote>\n"
-            f"<blockquote>Send any video now to convert it into an HD GIF!</blockquote>"
+            f"<blockquote>Send any video (under 20MB) now to convert it into an HD GIF!</blockquote>"
         ),
         parse_mode="HTML",
         reply_markup={"inline_keyboard": [[{"text": "❌ Cancel", "callback_data": "ais_gif_cancel", "style": "danger"}]]},
@@ -778,11 +944,14 @@ async def start_gif_studio(chat_id: int, msg_id: int, user_id: int, msg: dict):
     )
 
 
-def _convert_video_sync(video_bytes: bytes, mode: str) -> bytes:
-    import subprocess
-    import imageio_ffmpeg
+def _convert_video_sync(video_bytes: bytes, mode: str) -> tuple:
+    try:
+        import subprocess
+        import imageio_ffmpeg
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:
+        return b"", "Video engine (imageio-ffmpeg) is not installed on server."
 
-    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
     uid = uuid.uuid4().hex[:10]
     in_path = f"/tmp/gif_in_{uid}.mp4"
     out_ext = "gif" if mode == "gif" else "mp4"
@@ -828,19 +997,24 @@ def _convert_video_sync(video_bytes: bytes, mode: str) -> bytes:
                 "+faststart",
                 out_path,
             ]
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=True)
-        if os.path.exists(out_path) and os.path.getsize(out_path) <= config.MAX_UPLOAD_BYTES:
-            with open(out_path, "rb") as f:
-                return f.read()
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+        if proc.returncode != 0 or not os.path.exists(out_path):
+            return b"", "Video format unsupported or corrupted."
+        out_size = os.path.getsize(out_path)
+        if out_size > config.MAX_UPLOAD_BYTES:
+            return b"", f"Output size ({out_size // (1024 * 1024)}MB) exceeds {config.MAX_UPLOAD_MB}MB limit. Use HD Animation (MP4) or a shorter clip."
+        with open(out_path, "rb") as f:
+            return f.read(), ""
+    except subprocess.TimeoutExpired:
+        return b"", "Conversion timed out. Please send a shorter clip."
     except Exception:
-        return b""
+        return b"", "Unexpected error during video conversion."
     finally:
         for p in glob.glob(f"/tmp/gif_*_{uid}.*"):
             try:
                 os.remove(p)
             except Exception:
                 pass
-    return b""
 
 
 async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, data: str) -> bool:
@@ -861,7 +1035,25 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
             msg_id,
             "<blockquote>🎙️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n<blockquote>Select a language below:</blockquote>",
             parse_mode="HTML",
-            reply_markup=_tts_lang_markup(),
+            reply_markup=_tts_main_lang_markup(),
+        )
+        return True
+
+    if data == "ais_tts_restart":
+        tts_sessions.pop(user_id, None)
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await _hide_buttons(chat_id, msg_id)
+        await start_tts_studio(chat_id, msg_id, user_id)
+        return True
+
+    if data == "ais_tts_all_langs":
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            "<blockquote>🌐 <b>All Supported Languages (10)</b></blockquote>\n<blockquote>Choose any language below:</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tts_all_langs_markup(),
         )
         return True
 
@@ -870,40 +1062,73 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         if lang_code not in TTS_LANGS:
             return True
         cfg = TTS_LANGS[lang_code]
-        default_vid = cfg["voices"][0]["id"]
-        tts_sessions[user_id] = {"lang": lang_code, "voice_id": default_vid}
-        await answer_callback_query(cq["id"], f"✅ {cfg['name']} selected", show_alert=False)
-        await edit_message_text(
+        await answer_callback_query(cq["id"], f"✅ {cfg['name']}", show_alert=False)
+        await delete_message(chat_id, msg_id)
+        await send_message(
             chat_id,
-            msg_id,
-            (
-                f"<blockquote>🎙️ <b>NexusMeta-AI • {cfg['label']} Mode</b></blockquote>\n"
-                f"<blockquote>📌 <i>{html.escape(cfg['hint'])}</i>\n"
-                f"🎭 Active Style: <code>{html.escape(cfg['voices'][0]['label'])}</code></blockquote>"
-            ),
+            f"<blockquote>🎙️ <b>{cfg['label']} • Choose Voice Style</b></blockquote>\n<blockquote>Select your favorite AI voice style below:</blockquote>",
             parse_mode="HTML",
-            reply_markup=_tts_voice_markup(lang_code, default_vid),
+            reply_markup=_tts_styles_markup(lang_code, page=0),
         )
         return True
 
-    if data.startswith("ais_tts_style:"):
+    if data.startswith("ais_tts_styles:"):
+        lang_code = data.split(":", 1)[1]
+        if lang_code not in TTS_LANGS:
+            return True
+        cfg = TTS_LANGS[lang_code]
+        tts_sessions.pop(user_id, None)
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            f"<blockquote>🎙️ <b>{cfg['label']} • Choose Voice Style</b></blockquote>\n<blockquote>Select your favorite AI voice style below:</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tts_styles_markup(lang_code, page=0),
+        )
+        return True
+
+    if data.startswith("ais_tts_vpage:"):
+        _, lang_code, p_str = data.split(":", 2)
+        if lang_code not in TTS_LANGS:
+            return True
+        page = int(p_str) if p_str.isdigit() else 0
+        cfg = TTS_LANGS[lang_code]
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            f"<blockquote>🎙️ <b>{cfg['label']} • Voice Styles</b></blockquote>\n<blockquote>Select your favorite AI voice style below:</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_tts_styles_markup(lang_code, page=page),
+        )
+        return True
+
+    if data.startswith("ais_tts_pick:"):
         _, lang_code, voice_id = data.split(":", 2)
         if lang_code not in TTS_LANGS:
             return True
         cfg = TTS_LANGS[lang_code]
-        v_obj = next((v for v in cfg["voices"] if v["id"] == voice_id), cfg["voices"][0])
-        tts_sessions[user_id] = {"lang": lang_code, "voice_id": v_obj["id"]}
+        v_idx = 0
+        v_obj = cfg["voices"][0]
+        for idx, v in enumerate(cfg["voices"]):
+            if v["id"] == voice_id:
+                v_idx = idx
+                v_obj = v
+                break
+        tts_sessions[user_id] = {"lang": lang_code, "style_idx": v_idx, "voice_label": v_obj["label"]}
         await answer_callback_query(cq["id"], f"🎭 {v_obj['label']}", show_alert=False)
-        await edit_message_text(
+        await delete_message(chat_id, msg_id)
+        await send_message(
             chat_id,
-            msg_id,
             (
-                f"<blockquote>🎙️ <b>NexusMeta-AI • {cfg['label']} Mode</b></blockquote>\n"
-                f"<blockquote>📌 <i>{html.escape(cfg['hint'])}</i>\n"
-                f"🎭 Active Style: <code>{html.escape(v_obj['label'])}</code></blockquote>"
+                f"<blockquote>🎙️ <b>NexusMeta-AI Voice Ready</b></blockquote>\n"
+                f"<blockquote>┌─ 🌐 Language: <code>{cfg['name']}</code>\n"
+                f"├─ 🎭 Style: <code>{html.escape(v_obj['label'])}</code>\n"
+                f"└─ ✍️ Send text in any language to generate audio!</blockquote>"
             ),
             parse_mode="HTML",
-            reply_markup=_tts_voice_markup(lang_code, v_obj["id"]),
+            reply_markup=_tts_ready_markup(lang_code),
         )
         return True
 
@@ -921,141 +1146,125 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         )
         return True
 
-    if data == "ais_ai_clear":
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
+    if data == "ais_ai_prompts":
+        threads = await _load_user_threads(user_id)
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        rows = []
+        for idx, t in enumerate(threads):
+            rows.append([{"text": f"💬 {idx + 1}. {t['title'][:32]}", "callback_data": f"ais_ai_open:{idx}", "style": "primary"}])
+        rows.append([{"text": "➕ Start New Prompt", "callback_data": "ais_ai_new", "style": "success"}])
+        rows.append([{"text": "🔙 Back", "callback_data": "ais_ai_back_panel", "style": "danger"}])
+
+        if threads:
+            lines = [f"<b>{i + 1}.</b> <code>{html.escape(t['title'][:45])}</code> ({len(t.get('messages', [])) // 2} turns)" for i, t in enumerate(threads)]
+            body = "\n".join(lines)
+        else:
+            body = "<i>No saved prompts in database yet. Start chatting to save up to 3 prompts!</i>"
+
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            f"<blockquote>🗂️ <b>Saved Prompts (Last {MAX_SAVED_THREADS})</b></blockquote>\n<blockquote>{body}</blockquote>\n<blockquote>👇 Tap any prompt to continue talking in that chat:</blockquote>",
+            parse_mode="HTML",
+            reply_markup={"inline_keyboard": rows},
+        )
+        return True
+
+    if data == "ais_ai_new":
+        sess = ai_sessions.setdefault(user_id, {"thread_id": "", "history": [], "last_btn_msg_id": msg_id})
+        sess["thread_id"] = uuid.uuid4().hex[:8]
         sess["history"] = []
-        await answer_callback_query(cq["id"], "🧹 Memory cleared!", show_alert=False)
+        sess["last_btn_msg_id"] = msg_id
+        await answer_callback_query(cq["id"], "✨ New prompt started", show_alert=False)
         await edit_message_text(
             chat_id,
             msg_id,
-            (
-                f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
-                f"<blockquote>┌─ 🧠 Mode: <code>{html.escape(AI_MODES[sess['mode']]['label'])}</code>\n"
-                f"├─ 💾 Memory: <code>Cleared (0 turns)</code>\n"
-                f"└─ 💡 Send a new question or code anytime!</blockquote>"
-            ),
+            "<blockquote>🤖 <b>NexusMeta AI • New Chat Ready</b></blockquote>\n<blockquote>Send your question, code, or photo right here!</blockquote>",
             parse_mode="HTML",
-            reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
+            reply_markup=_ai_three_buttons(),
         )
-        sess["last_btn_msg_id"] = msg_id
         return True
 
-    if data == "ais_ai_voice_toggle":
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
-        sess["voice"] = not sess["voice"]
-        await answer_callback_query(cq["id"], f"🔊 Voice Reply {'ON' if sess['voice'] else 'OFF'}", show_alert=False)
-        await edit_message_text(
-            chat_id,
-            msg_id,
-            (
-                f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
-                f"<blockquote>┌─ 🧠 Mode: <code>{html.escape(AI_MODES[sess['mode']]['label'])}</code>\n"
-                f"├─ 💾 Memory: <code>{len(sess['history']) // 2} turns saved</code>\n"
-                f"└─ 🔊 Voice Reply: <code>{'ON' if sess['voice'] else 'OFF'}</code></blockquote>"
-            ),
-            parse_mode="HTML",
-            reply_markup=_ai_panel_markup(sess["mode"], sess["voice"]),
-        )
-        sess["last_btn_msg_id"] = msg_id
-        return True
-
-    if data.startswith("ais_ai_mode:"):
-        mode_key = data.split(":", 1)[1]
-        if mode_key not in AI_MODES:
-            return True
-        sess = ai_sessions.setdefault(user_id, {"mode": "general", "history": [], "voice": False, "last_btn_msg_id": msg_id})
-        sess["mode"] = mode_key
-        await answer_callback_query(cq["id"], f"✅ {AI_MODES[mode_key]['label']}", show_alert=False)
-        await edit_message_text(
-            chat_id,
-            msg_id,
-            (
-                f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
-                f"<blockquote>┌─ 🧠 Mode: <code>{html.escape(AI_MODES[mode_key]['label'])}</code>\n"
-                f"├─ 💾 Memory: <code>{len(sess['history']) // 2} turns saved</code>\n"
-                f"└─ 💡 Send your message below!</blockquote>"
-            ),
-            parse_mode="HTML",
-            reply_markup=_ai_panel_markup(mode_key, sess["voice"]),
-        )
-        sess["last_btn_msg_id"] = msg_id
-        return True
-
-    if data.startswith("ais_ai_code:"):
+    if data.startswith("ais_ai_open:"):
         idx_str = data.split(":", 1)[1]
-        codes = last_ai_codes.get(user_id) or []
+        threads = await _load_user_threads(user_id)
         idx = int(idx_str) if idx_str.isdigit() else -1
-        if idx < 0 or idx >= len(codes):
-            await answer_callback_query(cq["id"], "⚠️ Code expired or unavailable.", show_alert=True)
+        if idx < 0 or idx >= len(threads):
+            await answer_callback_query(cq["id"], "⚠️ Prompt not found.", show_alert=True)
             return True
-        lang, code = codes[idx]
-        await answer_callback_query(cq["id"], "📋 Sending copyable code...", show_alert=False)
-        if len(code) <= 3800:
-            safe_code = html.escape(code)
-            code_html = f'<pre><code class="language-{html.escape(lang)}">{safe_code}</code></pre>' if lang else f"<pre><code>{safe_code}</code></pre>"
-            res = await send_message(
-                chat_id,
-                code_html,
-                parse_mode="HTML",
-                reply_to_message_id=msg_id,
-                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
-            )
-            if res and res.get("ok"):
-                return True
-        ext_map = {
-            "python": "py",
-            "py": "py",
-            "javascript": "js",
-            "js": "js",
-            "typescript": "ts",
-            "ts": "ts",
-            "html": "html",
-            "css": "css",
-            "json": "json",
-            "bash": "sh",
-            "sh": "sh",
-            "sql": "sql",
-            "cpp": "cpp",
-            "c": "c",
-        }
-        ext = ext_map.get(lang, "txt")
-        await send_file_bytes(
-            "sendDocument",
-            "document",
+        picked = threads[idx]
+        sess = ai_sessions.setdefault(user_id, {"thread_id": "", "history": [], "last_btn_msg_id": msg_id})
+        sess["thread_id"] = picked["id"]
+        sess["history"] = list(picked.get("messages", []))
+        sess["last_btn_msg_id"] = msg_id
+
+        preview_lines = []
+        for m in picked.get("messages", [])[-4:]:
+            who = "👤 You" if m.get("role") == "user" else "🤖 AI"
+            snippet = html.escape(str(m.get("content") or "")[:120]).replace("\n", " ")
+            preview_lines.append(f"<b>{who}:</b> {snippet}")
+        preview_txt = "\n".join(preview_lines) or "<i>Empty thread</i>"
+
+        await answer_callback_query(cq["id"], "✅ Prompt loaded!", show_alert=False)
+        await edit_message_text(
             chat_id,
-            code.encode("utf-8"),
-            f"nexusmeta_code_{idx + 1}.{ext}",
-            "text/plain",
-            caption=f"<blockquote>📄 <b>Raw Code #{idx + 1}</b></blockquote>",
-            reply_to_message_id=msg_id,
-            reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
+            msg_id,
+            (
+                f"<blockquote>💬 <b>Resumed: {html.escape(picked['title'][:40])}</b></blockquote>\n"
+                f"<blockquote>{preview_txt}</blockquote>\n"
+                f"<blockquote>✍️ Continue chatting below—memory for this prompt is active!</blockquote>"
+            ),
+            parse_mode="HTML",
+            reply_markup=_ai_three_buttons(),
         )
         return True
 
-    if data == "ais_ai_listen":
-        raw_reply = last_ai_replies.get(user_id)
-        if not raw_reply:
-            await answer_callback_query(cq["id"], "⚠️ No recent reply to speak.", show_alert=True)
-            return True
-        await answer_callback_query(cq["id"], "🎙️ Generating NexusMeta-AI voice...", show_alert=False)
-        await send_chat_action(chat_id, "record_voice")
-        clean_txt = re.sub(r"```[\s\S]*?```", " code snippet ", raw_reply)
-        clean_txt = re.sub(r"[`*_#>]", "", clean_txt).strip()
-        lang_code = "bd" if _has_bengali(clean_txt) else "en"
-        cfg = TTS_LANGS[lang_code]
-        audio_bytes, style_lbl = await synthesize_voice(clean_txt[:800], cfg["voices"][0], cfg["fallback"])
-        if audio_bytes:
-            await send_file_bytes(
-                "sendVoice",
-                "voice",
-                chat_id,
-                audio_bytes,
-                "nexusmeta_ai_voice.mp3",
-                "audio/mpeg",
-                caption=f"<blockquote>🔊 <b>NexusMeta-AI Voice</b> • <code>{html.escape(style_lbl)}</code></blockquote>",
-                reply_to_message_id=msg_id,
-                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
-            )
+    if data == "ais_ai_back_panel":
+        threads = await _load_user_threads(user_id)
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            (
+                f"<blockquote>🤖 <b>NexusMeta AI • ChatBox Active</b></blockquote>\n"
+                f"<blockquote>┌─ 🗂️ Saved Prompts: <code>{len(threads)}/{MAX_SAVED_THREADS}</code>\n"
+                f"└─ 💡 Send your next message below!</blockquote>"
+            ),
+            parse_mode="HTML",
+            reply_markup=_ai_three_buttons(),
+        )
+        return True
+
+    if data == "ais_ai_clear_ask":
+        await answer_callback_query(cq["id"], "", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            "<blockquote>⚠️ <b>Clear All Saved Memory?</b></blockquote>\n<blockquote>This will permanently delete all saved prompts &amp; chat history from the database!</blockquote>",
+            parse_mode="HTML",
+            reply_markup={
+                "inline_keyboard": [
+                    [{"text": "✅ Confirm Clear Memory", "callback_data": "ais_ai_clear_ok", "style": "danger"}],
+                    [{"text": "🔙 Cancel", "callback_data": "ais_ai_back_panel", "style": "primary"}],
+                ]
+            },
+        )
+        return True
+
+    if data == "ais_ai_clear_ok":
+        await _clear_user_threads(user_id)
+        sess = ai_sessions.setdefault(user_id, {"thread_id": uuid.uuid4().hex[:8], "history": [], "last_btn_msg_id": msg_id})
+        sess["thread_id"] = uuid.uuid4().hex[:8]
+        sess["history"] = []
+        sess["last_btn_msg_id"] = msg_id
+        await answer_callback_query(cq["id"], "🧹 All memory cleared from database!", show_alert=False)
+        await edit_message_text(
+            chat_id,
+            msg_id,
+            "<blockquote>🧹 <b>Memory Cleared!</b></blockquote>\n<blockquote>All saved prompts and database history have been removed.\nSend a new message to start fresh!</blockquote>",
+            parse_mode="HTML",
+            reply_markup=_ai_three_buttons(),
+        )
         return True
 
     if data == "ais_tr_cancel":
@@ -1119,34 +1328,80 @@ async def handle_callback(cq: dict, chat_id: int, msg_id: int, user_id: int, dat
         if not sess or not sess.get("file_id"):
             await answer_callback_query(cq["id"], "⚠️ Video expired. Send /gif again.", show_alert=True)
             return True
-        await answer_callback_query(cq["id"], "🎞️ Converting to HD GIF...", show_alert=False)
-        await edit_message_text(
-            chat_id,
-            msg_id,
-            "<blockquote>⏳ <b>Converting video to High-HD GIF...</b></blockquote>",
-            parse_mode="HTML",
-        )
-        await send_chat_action(chat_id, "upload_video")
-        raw = await download_tg_file_bytes(sess["file_id"], max_bytes=20 * 1024 * 1024)
-        if not raw:
+        await answer_callback_query(cq["id"], "🎞️ Starting conversion...", show_alert=False)
+
+        stop_anim = asyncio.Event()
+        stage = {"pct": 15, "label": "Downloading video..."}
+
+        async def _animate_gif():
+            frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            i = 0
+            while not stop_anim.is_set():
+                try:
+                    await asyncio.wait_for(stop_anim.wait(), timeout=1.2)
+                    break
+                except asyncio.TimeoutError:
+                    i += 1
+                    if stage["pct"] < 85 and stage["label"].startswith("Converting"):
+                        stage["pct"] = min(88, stage["pct"] + 7)
+                    f = frames[i % len(frames)]
+                    try:
+                        await edit_message_text(
+                            chat_id,
+                            msg_id,
+                            (
+                                f"<blockquote>🎞️ <b>HD GIF Progress</b></blockquote>\n"
+                                f"<blockquote><code>{f}</code> {html.escape(stage['label'])}\n"
+                                f"<code>{_make_bar(stage['pct'])}</code> <b>{stage['pct']}%</b></blockquote>"
+                            ),
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        pass
+
+        try:
             await edit_message_text(
                 chat_id,
                 msg_id,
-                "<blockquote>❌ Video is too large (max 20MB) or failed to download.</blockquote>",
+                (
+                    f"<blockquote>🎞️ <b>HD GIF Progress</b></blockquote>\n"
+                    f"<blockquote><code>⠋</code> Downloading video...\n"
+                    f"<code>{_make_bar(15)}</code> <b>15%</b></blockquote>"
+                ),
                 parse_mode="HTML",
-                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
             )
-            return True
-        out_bytes = await asyncio.to_thread(_convert_video_sync, raw, mode)
+        except Exception:
+            pass
+
+        anim_task = asyncio.create_task(_animate_gif())
+        err_reason = ""
+        out_bytes = b""
+        try:
+            await send_chat_action(chat_id, "upload_video")
+            raw = await download_tg_file_bytes(sess["file_id"], max_bytes=20 * 1024 * 1024)
+            if not raw:
+                err_reason = "Video is larger than 20MB or failed to download from Telegram."
+            else:
+                stage["pct"] = 45
+                stage["label"] = "Converting to HD GIF..."
+                out_bytes, err_reason = await asyncio.to_thread(_convert_video_sync, raw, mode)
+                if out_bytes:
+                    stage["pct"] = 95
+                    stage["label"] = "Uploading HD GIF..."
+        finally:
+            stop_anim.set()
+            await anim_task
+
         if not out_bytes:
             await edit_message_text(
                 chat_id,
                 msg_id,
-                "<blockquote>❌ Conversion failed or file exceeded upload limit.</blockquote>",
+                f"<blockquote>❌ <b>Conversion Failed</b></blockquote>\n<blockquote>{html.escape(err_reason or 'Could not convert this video.')}</blockquote>",
                 parse_mode="HTML",
                 reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
             )
             return True
+
         ext = "gif" if mode == "gif" else "mp4"
         ctype = "image/gif" if mode == "gif" else "video/mp4"
         await send_file_bytes(
@@ -1179,42 +1434,70 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
 
     if user_id in tts_sessions and text:
         sess = tts_sessions[user_id]
-        lang_code = sess["lang"]
-        cfg = TTS_LANGS[lang_code]
+        if ai_limit:
+            allowed, used, lim = await ai_limit.check_and_consume(user_id, "tts")
+            if not allowed:
+                await send_message(
+                    chat_id,
+                    f"<blockquote>⚠️ <b>Daily Audio Limit Reached ({used}/{lim})</b></blockquote>\n<blockquote>Please try again tomorrow!</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup={"inline_keyboard": [_tts_audio_done_markup()["inline_keyboard"][1]]},
+                    reply_to_message_id=msg_id,
+                )
+                return True
 
-        if not _validate_tts_language(lang_code, text):
-            await send_message(
-                chat_id,
-                (
-                    f"<blockquote>⚠️ <b>NexusMeta-AI Voice Studio</b></blockquote>\n"
-                    f"<blockquote>Active language is <b>{cfg['label']}</b>.\n"
-                    f"Please send <b>{cfg['name']}</b> text only, or switch language below!</blockquote>"
-                ),
-                parse_mode="HTML",
-                reply_markup={
-                    "inline_keyboard": [
-                        [
-                            {"text": "🔄 Switch Language", "callback_data": "ais_tts_home", "style": "primary"},
-                            {"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"},
-                        ]
-                    ]
-                },
-                reply_to_message_id=msg_id,
-            )
-            return True
+        stop_anim = asyncio.Event()
+        prog_res = await send_message(
+            chat_id,
+            f"<blockquote>🎙️ <b>Generating Audio...</b></blockquote>\n<blockquote><code>⠋</code> <code>{_make_bar(20)}</code> <b>20%</b></blockquote>",
+            parse_mode="HTML",
+            reply_to_message_id=msg_id,
+        )
+        prog_id = prog_res["result"]["message_id"] if (prog_res and prog_res.get("ok")) else None
 
-        voice_cfg = next((v for v in cfg["voices"] if v["id"] == sess["voice_id"]), cfg["voices"][0])
-        await send_chat_action(chat_id, "record_voice")
-        audio_bytes, style_lbl = await synthesize_voice(text, voice_cfg, cfg["fallback"])
+        async def _animate_tts():
+            frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+            pcts = [35, 55, 75, 90]
+            i = 0
+            while not stop_anim.is_set() and prog_id:
+                try:
+                    await asyncio.wait_for(stop_anim.wait(), timeout=0.9)
+                    break
+                except asyncio.TimeoutError:
+                    p = pcts[min(i, len(pcts) - 1)]
+                    f = frames[i % len(frames)]
+                    i += 1
+                    try:
+                        await edit_message_text(
+                            chat_id,
+                            prog_id,
+                            f"<blockquote>🎙️ <b>Generating Audio...</b></blockquote>\n<blockquote><code>{f}</code> <code>{_make_bar(p)}</code> <b>{p}%</b></blockquote>",
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        pass
+
+        anim_task = asyncio.create_task(_animate_tts())
+        try:
+            await send_chat_action(chat_id, "record_voice")
+            audio_bytes, style_lbl, spoken_lang = await synthesize_voice(text, sess["lang"], sess["style_idx"])
+        finally:
+            stop_anim.set()
+            await anim_task
+
         if not audio_bytes:
-            await send_message(
-                chat_id,
-                "<blockquote>❌ NexusMeta-AI could not generate voice for this text.</blockquote>",
-                parse_mode="HTML",
-                reply_markup={"inline_keyboard": [[{"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"}]]},
-                reply_to_message_id=msg_id,
-            )
+            err_t = "<blockquote>❌ Could not generate audio for this text. Please try again.</blockquote>"
+            if prog_id:
+                await edit_message_text(chat_id, prog_id, err_t, parse_mode="HTML", reply_markup=_tts_audio_done_markup())
+            else:
+                await send_message(chat_id, err_t, parse_mode="HTML", reply_markup=_tts_audio_done_markup(), reply_to_message_id=msg_id)
             return True
+
+        if prog_id:
+            try:
+                await delete_message(chat_id, prog_id)
+            except Exception:
+                pass
 
         await send_chat_action(chat_id, "upload_voice")
         await send_file_bytes(
@@ -1226,17 +1509,10 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
             "audio/mpeg",
             caption=(
                 f"<blockquote>🔊 <b>NexusMeta-AI Voice</b></blockquote>\n"
-                f"<blockquote>🌐 <b>Lang:</b> <code>{cfg['name']}</code> • 🎭 <code>{html.escape(style_lbl)}</code></blockquote>"
+                f"<blockquote>🌐 <b>Lang:</b> <code>{html.escape(spoken_lang)}</code> • 🎭 <code>{html.escape(style_lbl)}</code></blockquote>"
             ),
             reply_to_message_id=msg_id,
-            reply_markup={
-                "inline_keyboard": [
-                    [
-                        {"text": "🔄 Switch Language", "callback_data": "ais_tts_home", "style": "primary"},
-                        {"text": "❌ Cancel", "callback_data": "ais_tts_cancel", "style": "danger"},
-                    ]
-                ]
-            },
+            reply_markup=_tts_audio_done_markup(),
         )
         return True
 
@@ -1254,6 +1530,18 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
         user_prompt = text.strip() or ("Analyze this image and explain in detail." if image_bytes else "")
         if not user_prompt:
             return False
+
+        if ai_limit:
+            allowed, used, lim = await ai_limit.check_and_consume(user_id, "ai")
+            if not allowed:
+                await send_message(
+                    chat_id,
+                    f"<blockquote>⚠️ <b>Daily AI Chat Limit Reached ({used}/{lim})</b></blockquote>\n<blockquote>Please come back tomorrow!</blockquote>",
+                    parse_mode="HTML",
+                    reply_markup=_ai_three_buttons(),
+                    reply_to_message_id=msg_id,
+                )
+                return True
 
         if sess.get("last_btn_msg_id"):
             await _hide_buttons(chat_id, sess["last_btn_msg_id"])
@@ -1290,37 +1578,52 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
                         pass
 
         anim_task = asyncio.create_task(_animate_thinking())
-        history = list(sess["history"][-18:])
+        threads = await _load_user_threads(user_id)
+        cross_ctx = _build_cross_chat_context(threads, sess["thread_id"])
+        full_system = AI_SYSTEM_PROMPT + cross_ctx
+
+        history = list(sess["history"][-14:])
         history.append({"role": "user", "content": user_prompt})
-        sys_prompt = AI_MODES[sess["mode"]]["prompt"]
 
         try:
-            reply_text, _ = await ask_nexus_ai(history, sys_prompt, image_bytes=image_bytes)
+            reply_text = await ask_nexus_ai(history, full_system, image_bytes=image_bytes)
         finally:
             stop_anim.set()
             await anim_task
+
         if not reply_text:
             err_msg = "<blockquote>⚠️ <b>NexusMeta AI is temporarily busy.</b> Please try again in a moment.</blockquote>"
-            exit_kb = {"inline_keyboard": [[{"text": "❌ Exit AI Chat", "callback_data": "ais_ai_exit", "style": "danger"}]]}
             if wait_id:
-                await edit_message_text(chat_id, wait_id, err_msg, parse_mode="HTML", reply_markup=exit_kb)
+                await edit_message_text(chat_id, wait_id, err_msg, parse_mode="HTML", reply_markup=_ai_three_buttons())
                 sess["last_btn_msg_id"] = wait_id
             else:
-                er = await send_message(chat_id, err_msg, parse_mode="HTML", reply_markup=exit_kb, reply_to_message_id=msg_id)
+                er = await send_message(chat_id, err_msg, parse_mode="HTML", reply_markup=_ai_three_buttons(), reply_to_message_id=msg_id)
                 if er and er.get("ok"):
                     sess["last_btn_msg_id"] = er["result"]["message_id"]
             return True
 
         sess["history"].append({"role": "user", "content": user_prompt})
         sess["history"].append({"role": "assistant", "content": reply_text})
-        if len(sess["history"]) > 20:
-            sess["history"] = sess["history"][-20:]
-        last_ai_replies[user_id] = reply_text
+        if len(sess["history"]) > 16:
+            sess["history"] = sess["history"][-16:]
 
-        extracted_codes = _extract_code_blocks(reply_text)
-        last_ai_codes[user_id] = extracted_codes
-        reply_kb = _build_ai_reply_kb(user_id, extracted_codes)
+        existing_idx = next((i for i, t in enumerate(threads) if t["id"] == sess["thread_id"]), -1)
+        if existing_idx >= 0:
+            thread_obj = threads.pop(existing_idx)
+            thread_obj["messages"] = list(sess["history"])
+            thread_obj["updated_at"] = int(time.time())
+        else:
+            title_clean = re.sub(r"\s+", " ", user_prompt).strip()[:45]
+            thread_obj = {
+                "id": sess["thread_id"],
+                "title": title_clean or "New Chat",
+                "messages": list(sess["history"]),
+                "updated_at": int(time.time()),
+            }
+        threads.insert(0, thread_obj)
+        await _save_user_threads(user_id, threads)
 
+        reply_kb = _ai_three_buttons()
         md_chunks = _split_markdown_chunks(reply_text, limit=3200)
         latest_btn_id = None
         for idx, chunk in enumerate(md_chunks):
@@ -1345,24 +1648,6 @@ async def handle_message(chat_id: int, msg: dict, user_id: int, text: str) -> bo
         if latest_btn_id:
             sess["last_btn_msg_id"] = latest_btn_id
 
-        if sess.get("voice"):
-            clean_txt = re.sub(r"```[\s\S]*?```", " code snippet ", reply_text)
-            clean_txt = re.sub(r"[`*_#>]", "", clean_txt).strip()
-            if clean_txt:
-                v_lang = "bd" if _has_bengali(clean_txt) else "en"
-                v_cfg = TTS_LANGS[v_lang]
-                audio_bytes, _ = await synthesize_voice(clean_txt[:800], v_cfg["voices"][0], v_cfg["fallback"])
-                if audio_bytes:
-                    await send_file_bytes(
-                        "sendVoice",
-                        "voice",
-                        chat_id,
-                        audio_bytes,
-                        "nexusmeta_ai_voice.mp3",
-                        "audio/mpeg",
-                        caption="<blockquote>🔊 <b>NexusMeta-AI Voice</b></blockquote>",
-                        reply_to_message_id=msg_id,
-                    )
         return True
 
     return False
