@@ -1,27 +1,69 @@
+import asyncio
+import json
 import logging
 import re
 import time
 from urllib.parse import quote
+
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import service_account
 
 import config
 from telegram_api import get_session, send_message
 
 logger = logging.getLogger("nexusmeta")
 
+_sa_token_cache = {
+    "credentials": None,
+    "token": "",
+    "expires_at": 0.0,
+}
+
 
 def fb_key(raw: str) -> str:
     return re.sub(r"[.$#\[\]/]", "_", str(raw))
 
 
-def fb_url(path: str) -> str:
+def is_db_enabled() -> bool:
+    return bool(config.FIREBASE_DB_URL)
+
+
+def _get_service_account_token() -> str:
+    if not config.FIREBASE_SERVICE_ACCOUNT_JSON:
+        return ""
+    now = time.time()
+    if _sa_token_cache["token"] and now < _sa_token_cache["expires_at"] - 120:
+        return _sa_token_cache["token"]
+    try:
+        if _sa_token_cache["credentials"] is None:
+            info = json.loads(config.FIREBASE_SERVICE_ACCOUNT_JSON)
+            _sa_token_cache["credentials"] = service_account.Credentials.from_service_account_info(
+                info,
+                scopes=[
+                    "https://www.googleapis.com/auth/userinfo.email",
+                    "https://www.googleapis.com/auth/firebase.database",
+                ],
+            )
+        creds = _sa_token_cache["credentials"]
+        if not creds.valid:
+            creds.refresh(GoogleAuthRequest())
+        _sa_token_cache["token"] = creds.token or ""
+        _sa_token_cache["expires_at"] = now + 3000
+        return _sa_token_cache["token"]
+    except Exception as exc:
+        logger.warning("Service account auth error: %s", config.redact_secret(str(exc)))
+        return ""
+
+
+async def fb_url(path: str) -> str:
     base = f"{config.FIREBASE_DB_URL}/{path.lstrip('/')}.json"
+    if config.FIREBASE_SERVICE_ACCOUNT_JSON:
+        token = await asyncio.to_thread(_get_service_account_token)
+        if token:
+            return f"{base}?access_token={quote(token, safe='')}"
     if config.FIREBASE_DB_SECRET:
         return f"{base}?auth={quote(config.FIREBASE_DB_SECRET, safe='')}"
     return base
-
-
-def is_db_enabled() -> bool:
-    return bool(config.FIREBASE_DB_URL)
 
 
 async def fb_request(method: str, path: str, data=None):
@@ -29,7 +71,8 @@ async def fb_request(method: str, path: str, data=None):
     if not is_db_enabled() or session is None:
         return None
     try:
-        async with session.request(method, fb_url(path), json=data) as resp:
+        url = await fb_url(path)
+        async with session.request(method, url, json=data) as resp:
             if resp.status in (200, 201, 204):
                 if resp.content_length == 0:
                     return None
@@ -40,18 +83,46 @@ async def fb_request(method: str, path: str, data=None):
     return None
 
 
-def cache_user_memory(user_obj: dict):
+async def test_db_connection() -> tuple:
+    t0 = time.perf_counter()
+    if not is_db_enabled():
+        return False, 0, "Not Configured"
+    session = get_session()
+    if session is None:
+        return False, 0, "Session Closed"
+    try:
+        url = await fb_url("stats/health")
+        async with session.put(url, json={"ping": int(time.time())}) as resp:
+            ms = round((time.perf_counter() - t0) * 1000)
+            if resp.status in (200, 201, 204):
+                return True, ms, "Connected"
+            return False, ms, f"HTTP {resp.status}"
+    except Exception as exc:
+        ms = round((time.perf_counter() - t0) * 1000)
+        return False, ms, config.redact_secret(str(exc))[:35]
+
+
+def _merge_profile(existing: dict, incoming: dict) -> dict:
+    merged = dict(existing or {})
+    for k, v in (incoming or {}).items():
+        if v is not None and v != "":
+            merged[k] = v
+    return merged
+
+
+def cache_user_memory(user_obj: dict) -> dict:
     if not user_obj:
-        return
+        return {}
     uid = user_obj.get("id") or user_obj.get("user_id")
     if uid:
         try:
             uid_int = int(uid)
         except Exception:
-            return
+            return {}
         config.active_users.add(uid_int)
         existing = config.user_id_cache.get(uid_int, {})
-        merged = {**existing, **{k: v for k, v in user_obj.items() if v is not None}}
+        merged = _merge_profile(existing, user_obj)
+        merged["id"] = uid_int
         if len(config.user_id_cache) >= 10000 and uid_int not in config.user_id_cache:
             config.user_id_cache.pop(next(iter(config.user_id_cache)))
         config.user_id_cache[uid_int] = merged
@@ -61,32 +132,47 @@ def cache_user_memory(user_obj: dict):
             if len(config.username_cache) >= 10000 and key not in config.username_cache:
                 config.username_cache.pop(next(iter(config.username_cache)))
             config.username_cache[key] = merged
-    elif user_obj.get("username"):
+        return merged
+    if user_obj.get("username"):
         key = f"@{user_obj['username'].lower()}"
-        config.username_cache[key] = user_obj
+        existing = config.username_cache.get(key, {})
+        merged = _merge_profile(existing, user_obj)
+        config.username_cache[key] = merged
+        return merged
+    return {}
 
 
 async def save_user(user_obj: dict, log_to_group_text: str = ""):
     if not user_obj:
         return
-    cache_user_memory(user_obj)
     uid = user_obj.get("id") or user_obj.get("user_id")
+    existing_db = {}
+    if uid and int(uid) not in config.user_id_cache and is_db_enabled():
+        fetched = await fb_request("GET", f"users/{fb_key(uid)}")
+        if isinstance(fetched, dict):
+            existing_db = fetched
+            cache_user_memory(existing_db)
+
+    merged = cache_user_memory({**existing_db, **user_obj})
     if uid and is_db_enabled():
         payload = {
             "id": int(uid),
-            "first_name": user_obj.get("first_name", ""),
-            "last_name": user_obj.get("last_name", ""),
-            "username": user_obj.get("username", ""),
-            "is_premium": user_obj.get("is_premium"),
-            "is_bot": user_obj.get("is_bot"),
-            "bio": user_obj.get("bio", ""),
-            "type": user_obj.get("type", "private"),
+            "first_name": merged.get("first_name", ""),
+            "last_name": merged.get("last_name", ""),
+            "username": merged.get("username", ""),
+            "language_code": merged.get("language_code", ""),
+            "is_premium": merged.get("is_premium"),
+            "is_bot": merged.get("is_bot"),
+            "bio": merged.get("bio", "") or merged.get("description", ""),
+            "photo_id": merged.get("photo_id", ""),
+            "est_reg": merged.get("est_reg", ""),
+            "type": merged.get("type", "private"),
             "updated_at": int(time.time()),
         }
         clean_payload = {k: v for k, v in payload.items() if v is not None and v != ""}
         await fb_request("PATCH", f"users/{fb_key(uid)}", clean_payload)
-        if user_obj.get("username"):
-            uname_clean = fb_key(user_obj["username"].lower())
+        if merged.get("username"):
+            uname_clean = fb_key(merged["username"].lower())
             await fb_request("PUT", f"usernames/{uname_clean}", int(uid))
 
     if log_to_group_text and config.LOG_GROUP_ID:
@@ -108,8 +194,7 @@ async def lookup_user_by_username(target: str) -> dict:
     if uid:
         data = await fb_request("GET", f"users/{fb_key(uid)}")
         if isinstance(data, dict):
-            cache_user_memory(data)
-            return data
+            return cache_user_memory(data)
     return None
 
 
@@ -120,8 +205,7 @@ async def lookup_user_by_id(uid: int) -> dict:
         return None
     data = await fb_request("GET", f"users/{fb_key(uid)}")
     if isinstance(data, dict):
-        cache_user_memory(data)
-        return data
+        return cache_user_memory(data)
     return None
 
 
@@ -169,6 +253,7 @@ async def sync_stats():
             "requests": config.bot_stats["requests"],
             "tiktok_downloads": config.bot_stats["tiktok_downloads"],
             "media_generated": config.bot_stats["media_generated"],
+            "yt_searches": config.bot_stats["yt_searches"],
             "updated_at": int(time.time()),
         },
     )
@@ -194,4 +279,7 @@ async def load_initial_state():
         )
         config.bot_stats["media_generated"] = max(
             config.bot_stats["media_generated"], int(stats_data.get("media_generated", 0))
+        )
+        config.bot_stats["yt_searches"] = max(
+            config.bot_stats["yt_searches"], int(stats_data.get("yt_searches", 0))
         )
