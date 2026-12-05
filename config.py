@@ -60,6 +60,7 @@ class LRUMediaStore(OrderedDict):
 
 media_store = LRUMediaStore(MAX_MEDIA_ITEMS)
 yt_search_cache = LRUMediaStore(300)
+tts_cache = LRUMediaStore(300)
 active_users = set()
 username_cache = {}
 user_id_cache = {}
@@ -89,6 +90,20 @@ def redact_secret(text: str) -> str:
     return out
 
 
+TTS_STYLES = [
+    {"id": "bn_f", "label": "🇧🇩 Bangla Girl", "voice": "bn-BD-NabanitaNeural", "rate": "+0%", "pitch": "+0Hz", "fallback_lang": "bn", "style": "primary"},
+    {"id": "bn_m", "label": "🇧🇩 Bangla Boy", "voice": "bn-BD-PradeepNeural", "rate": "+0%", "pitch": "+0Hz", "fallback_lang": "bn", "style": "primary"},
+    {"id": "bn_in", "label": "🇮🇳 Bengali Soft", "voice": "bn-IN-TanishaaNeural", "rate": "+0%", "pitch": "+2Hz", "fallback_lang": "bn", "style": "primary"},
+    {"id": "en_f", "label": "🇺🇸 English Girl", "voice": "en-US-JennyNeural", "rate": "+0%", "pitch": "+0Hz", "fallback_lang": "en", "style": "success"},
+    {"id": "en_m", "label": "🇺🇸 English Boy", "voice": "en-US-AndrewMultilingualNeural", "rate": "+0%", "pitch": "+0Hz", "fallback_lang": "en", "style": "success"},
+    {"id": "uk_f", "label": "🇬🇧 British Girl", "voice": "en-GB-SoniaNeural", "rate": "+0%", "pitch": "+0Hz", "fallback_lang": "en", "style": "success"},
+    {"id": "deep", "label": "🎙️ Deep Heavy", "voice": "auto_male", "rate": "-8%", "pitch": "-18Hz", "fallback_lang": "auto", "style": "primary"},
+    {"id": "fast", "label": "⚡ Fast Energy", "voice": "auto_female", "rate": "+28%", "pitch": "+6Hz", "fallback_lang": "auto", "style": "primary"},
+    {"id": "cute", "label": "🧸 Sweet Pitch", "voice": "auto_female", "rate": "+5%", "pitch": "+20Hz", "fallback_lang": "auto", "style": "success"},
+    {"id": "calm", "label": "🌙 Calm Story", "voice": "auto_male", "rate": "-18%", "pitch": "-6Hz", "fallback_lang": "auto", "style": "success"},
+]
+
+
 BOT_COMMANDS = [
     {"command": "start", "description": "🚀 Start the bot"},
     {"command": "user", "description": "👤 Get user info"},
@@ -102,7 +117,7 @@ BOT_COMMANDS = [
     {"command": "sticker", "description": "🎭 Convert photo to sticker"},
     {"command": "pdf", "description": "📄 Merge photos into PDF"},
     {"command": "tr", "description": "🌐 Translate text (bn/en)"},
-    {"command": "tts", "description": "🔊 Convert text to voice"},
+    {"command": "tts", "description": "🔊 10-style AI voice note"},
     {"command": "font", "description": "✨ Generate stylish fonts"},
     {"command": "id", "description": "🪪 Get ID - by username"},
     {"command": "json", "description": "🧩 Inspect raw message JSON"},
@@ -117,7 +132,7 @@ BOT_COMMANDS = [
 STRINGS = {
     "welcome": lambda name: (
         f"<blockquote>👋 <b>Hello, {html.escape(name or 'User')}!</b></blockquote>\n"
-        f"<blockquote>Welcome to <b>{BOT_NAME}!</b> Your all-in-one User &amp; Media Intelligence Hub, YouTube Search &amp; Downloader, QR, Sticker, PDF &amp; Translator Suite. 🚀</blockquote>"
+        f"<blockquote>Welcome to <b>{BOT_NAME}!</b> Your all-in-one User &amp; Media Intelligence Hub, YouTube Search &amp; Downloader, 10-Style AI Voice, QR, Sticker, PDF &amp; Translator Suite. 🚀</blockquote>"
     ),
     "help": (
         f"<blockquote>👑 <b>{BOT_NAME} - Command &amp; Feature Hub</b></blockquote>\n"
@@ -139,7 +154,7 @@ STRINGS = {
         f" · /qr &lt;text&gt; - Generate a QR code image</blockquote>\n"
         f"<blockquote expandable>🧠 <b>Smart Utilities &amp; System:</b>\n"
         f" · /tr [lang] - Translate text (default bn)\n"
-        f" · /tts [lang] &lt;text&gt; - Convert text to voice\n"
+        f" · /tts &lt;text&gt; - 10-style AI voice generator\n"
         f" · /font &lt;text&gt; - Generate stylish bio fonts\n"
         f" · /stat - Check live bot telemetry\n"
         f" · /ping - Check real-time API latency\n"
