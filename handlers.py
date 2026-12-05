@@ -44,6 +44,7 @@ from tools import (
     translate_text,
     unshorten_url,
 )
+import vault
 
 logger = logging.getLogger("nexusmeta")
 
@@ -355,7 +356,7 @@ async def handle_inline_query(iq: dict):
     if match_srmeta:
         payload = match_srmeta.group(1)
         media_item = await database.get_media(payload)
-        if media_item and media_item.get("fileId"):
+        if media_item and media_item.get("fileId") and not await vault.is_media_restricted(payload, media_item):
             ftype = media_item.get("fileType")
             fid = media_item.get("fileId")
             type_map = {
@@ -538,6 +539,10 @@ async def process_update(update: dict, host_url: str):
                 await answer_callback_query(cq["id"], "", show_alert=False)
                 await delete_message(chat_id, msg_id)
                 return
+
+            if data.startswith("vault_") and chat_id and user_id:
+                if await vault.handle_callback(cq, chat_id, msg_id, user_id, data, host_url):
+                    return
 
             if data == "cancel_pdf" and chat_id and user_id:
                 config.pdf_sessions.pop(user_id, None)
@@ -842,17 +847,7 @@ async def process_update(update: dict, host_url: str):
             parts = text.split()
             if len(parts) > 1 and parts[1].startswith("srmeta_"):
                 payload = parts[1]
-                media_item = await database.get_media(payload)
-                if media_item:
-                    await handle_media_payload(chat_id, media_item, reply_to_message_id=msg_id)
-                else:
-                    await send_message(
-                        chat_id,
-                        "<blockquote>❌ <b>Link Expired or Not Found</b></blockquote>\n<blockquote>This media link has expired or is invalid.</blockquote>",
-                        parse_mode="HTML",
-                        reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
-                        reply_to_message_id=msg_id,
-                    )
+                await vault.open_tg_link(chat_id, msg_id, user_id, payload, host_url)
                 return
 
             is_member = await check_user_verification(user_id)
@@ -871,6 +866,9 @@ async def process_update(update: dict, host_url: str):
         is_verified = await check_user_verification(user_id)
         if not is_verified:
             await send_verification_message(chat_id, reply_to_message_id=msg_id)
+            return
+
+        if not cmd and text and await vault.handle_text_input(chat_id, msg_id, user_id, text, host_url):
             return
 
         if user_id in config.pdf_sessions and msg.get("photo") and not cmd:
@@ -1576,9 +1574,8 @@ async def process_update(update: dict, host_url: str):
         if cmd == "/srmeta":
             parts = text.split()
             payload = parts[1] if len(parts) > 1 else ""
-            media_item = await database.get_media(payload) if payload else None
-            if media_item:
-                await handle_media_payload(chat_id, media_item, reply_to_message_id=msg_id)
+            if payload:
+                await vault.open_tg_link(chat_id, msg_id, user_id, payload, host_url, from_chat_paste=True)
                 return
             await send_message(
                 chat_id,
@@ -1902,17 +1899,7 @@ async def process_update(update: dict, host_url: str):
         if f"{host_url}/sr/" in text or "/sr/sr-" in text:
             match_sr = re.search(r"/sr/([^\s?#]+)", text)
             filename = match_sr.group(1) if match_sr else ""
-            media_data = await database.get_media(filename)
-            if media_data:
-                await handle_media_payload(chat_id, media_data, reply_to_message_id=msg_id)
-                return
-            await send_message(
-                chat_id,
-                "<blockquote>❌ <b>Link Expired or Not Found</b></blockquote>\n<blockquote>This browser link has expired or is invalid.</blockquote>",
-                parse_mode="HTML",
-                reply_markup={"inline_keyboard": [[config.CLOSE_BUTTON]]},
-                reply_to_message_id=msg_id,
-            )
+            await vault.open_tg_link(chat_id, msg_id, user_id, filename, host_url, from_chat_paste=True)
             return
 
         if is_supported_social_url(text):
@@ -1945,13 +1932,11 @@ async def process_update(update: dict, host_url: str):
                 )
                 return
 
-        match_param = re.search(r"[?&]start=(srmeta_[a-zA-Z0-9]+)", text)
+        match_param = re.search(r"(?:[?&]start=|^)(srmeta_[a-zA-Z0-9]+)(?:\s|$)", text.strip())
         if match_param:
             payload = match_param.group(1)
-            media_item = await database.get_media(payload)
-            if media_item:
-                await handle_media_payload(chat_id, media_item, reply_to_message_id=msg_id)
-                return
+            await vault.open_tg_link(chat_id, msg_id, user_id, payload, host_url, from_chat_paste=True)
+            return
 
         final_message = extract_forward_block(msg)
         inline_buttons = []
@@ -2047,9 +2032,13 @@ async def process_update(update: dict, host_url: str):
                     "fileType": file_type_name,
                     "size": size_str,
                     "user": sender,
+                    "vaultId": payload_id,
+                    "browserKey": browser_filename,
+                    "shareKey": payload_id,
                 }
                 await database.save_media(browser_filename, media_object)
                 await database.save_media(payload_id, media_object)
+                await vault.register_media_vault(payload_id, browser_filename, payload_id, sender.get("id") or 0, file_type_name)
                 config.bot_stats["media_generated"] += 1
 
                 browser_direct_link = f"{host_url}/sr/{browser_filename}"
@@ -2075,6 +2064,8 @@ async def process_update(update: dict, host_url: str):
                 inline_buttons.append([{"text": "🖼️ Convert to PNG", "callback_data": f"st_png:{payload_id}", "style": "success"}])
             if share_deep_link:
                 inline_buttons.append([{"text": "📤 Share Link", "switch_inline_query": share_deep_link, "style": "primary"}])
+            if payload_id:
+                inline_buttons.append([{"text": "🔐 Link Controls", "callback_data": f"vault_menu:{payload_id}", "style": "primary"}])
 
         custom_emojis = [e for e in entities if e.get("type") == "custom_emoji"]
         if custom_emojis:
