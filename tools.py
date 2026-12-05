@@ -6,7 +6,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import edge_tts
 from gtts import gTTS
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 import qrcode
 
 import config
@@ -111,7 +111,24 @@ def sticker_to_png_bytes(raw_bytes: bytes) -> bytes:
     return buf.getvalue()
 
 
-def images_to_pdf_bytes(images_bytes: list) -> bytes:
+def _get_footer_font(size: int):
+    for font_name in (
+        "DejaVuSans.ttf",
+        "arial.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ):
+        try:
+            return ImageFont.truetype(font_name, size)
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def images_to_pdf_bytes(images_bytes: list, footer_text: str = "Powered by NexusMeta X") -> bytes:
     pil_images = []
     for raw in images_bytes:
         try:
@@ -120,9 +137,31 @@ def images_to_pdf_bytes(images_bytes: list) -> bytes:
                 rgba = img.convert("RGBA")
                 bg = Image.new("RGB", rgba.size, (255, 255, 255))
                 bg.paste(rgba, mask=rgba.split()[3])
-                pil_images.append(bg)
+                rgb_img = bg
             else:
-                pil_images.append(img.convert("RGB"))
+                rgb_img = img.convert("RGB")
+
+            if footer_text:
+                w, h = rgb_img.size
+                footer_h = max(36, int(w * 0.055))
+                canvas = Image.new("RGB", (w, h + footer_h), (248, 250, 252))
+                canvas.paste(rgb_img, (0, 0))
+
+                draw = ImageDraw.Draw(canvas)
+                draw.line([(0, h), (w, h)], fill=(220, 225, 230), width=max(1, footer_h // 25))
+
+                font_size = max(12, int(footer_h * 0.42))
+                font = _get_footer_font(font_size)
+                bbox = draw.textbbox((0, 0), footer_text, font=font)
+                text_w = bbox[2] - bbox[0]
+                text_h = bbox[3] - bbox[1]
+                text_x = (w - text_w) // 2
+                text_y = h + (footer_h - text_h) // 2 - bbox[1]
+                draw.text((text_x, text_y), footer_text, fill=(100, 116, 139), font=font)
+
+                rgb_img = canvas
+
+            pil_images.append(rgb_img)
         except Exception:
             continue
     if not pil_images:
