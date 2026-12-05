@@ -67,6 +67,11 @@ FONT_MAPS = {
     ),
 }
 
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
 
 def is_shortener_url(text: str) -> bool:
     low = text.lower()
@@ -180,20 +185,59 @@ async def translate_text(text: str, target_lang: str = "bn"):
     session = get_session()
     if session is None:
         return None, None
-    url = (
-        f"https://translate.googleapis.com/translate_a/single"
-        f"?client=gtx&sl=auto&tl={quote(target_lang)}&dt=t&q={quote(text)}"
-    )
+    hdrs = {"User-Agent": BROWSER_UA, "Accept": "application/json"}
+
     try:
-        async with session.get(url, headers={"User-Agent": "Mozilla/5.0"}) as resp:
-            if resp.status != 200:
-                return None, None
-            data = await resp.json(content_type=None)
-        translated = "".join(seg[0] for seg in data[0] if seg and seg[0]) if data and data[0] else ""
-        src_lang = data[2] if len(data) > 2 else "auto"
-        return translated, src_lang
+        url1 = (
+            f"https://translate.googleapis.com/translate_a/single"
+            f"?client=gtx&sl=auto&tl={quote(target_lang)}&dt=t&q={quote(text)}"
+        )
+        async with session.get(url1, headers=hdrs) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                if data and data[0]:
+                    translated = "".join(seg[0] for seg in data[0] if seg and seg[0])
+                    src_lang = data[2] if len(data) > 2 else "auto"
+                    if translated:
+                        return translated, src_lang
     except Exception:
-        return None, None
+        pass
+
+    try:
+        url2 = (
+            f"https://clients5.google.com/translate_a/t"
+            f"?client=dict-chrome-ex&sl=auto&tl={quote(target_lang)}&q={quote(text)}"
+        )
+        async with session.get(url2, headers=hdrs) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                if isinstance(data, list) and data:
+                    first = data[0]
+                    if isinstance(first, list) and first:
+                        return str(first[0]), str(first[1]) if len(first) > 1 else "auto"
+                    if isinstance(first, str):
+                        return first, "auto"
+    except Exception:
+        pass
+
+    try:
+        src_guess = "bn" if _has_bengali(text) else "en"
+        if src_guess == target_lang:
+            src_guess = "en" if target_lang != "en" else "bn"
+        url3 = (
+            f"https://api.mymemory.translated.net/get"
+            f"?q={quote(text[:500])}&langpair={quote(src_guess)}|{quote(target_lang)}"
+        )
+        async with session.get(url3, headers=hdrs) as resp:
+            if resp.status == 200:
+                data = await resp.json(content_type=None)
+                translated = (data or {}).get("responseData", {}).get("translatedText")
+                if translated:
+                    return translated, src_guess
+    except Exception:
+        pass
+
+    return None, None
 
 
 def _is_safe_public_url(url: str) -> bool:
@@ -227,7 +271,7 @@ async def unshorten_url(start_url: str, max_hops: int = 10) -> dict:
             async with session.get(
                 current,
                 allow_redirects=False,
-                headers={"User-Agent": "Mozilla/5.0"},
+                headers={"User-Agent": BROWSER_UA},
             ) as resp:
                 status_code = resp.status
                 loc = resp.headers.get("Location")
