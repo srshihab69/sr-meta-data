@@ -106,8 +106,19 @@ def sticker_to_png_bytes(raw_bytes: bytes) -> bytes:
 def images_to_pdf_bytes(images_bytes: list) -> bytes:
     pil_images = []
     for raw in images_bytes:
-        img = Image.open(io.BytesIO(raw)).convert("RGB")
-        pil_images.append(img)
+        try:
+            img = Image.open(io.BytesIO(raw))
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                pil_images.append(bg)
+            else:
+                pil_images.append(img.convert("RGB"))
+        except Exception:
+            continue
+    if not pil_images:
+        return b""
     buf = io.BytesIO()
     first = pil_images[0]
     rest = pil_images[1:]
@@ -130,13 +141,16 @@ async def translate_text(text: str, target_lang: str = "bn"):
         f"https://translate.googleapis.com/translate_a/single"
         f"?client=gtx&sl=auto&tl={quote(target_lang)}&dt=t&q={quote(text)}"
     )
-    async with session.get(url) as resp:
-        if resp.status != 200:
-            return None, None
-        data = await resp.json()
-    translated = "".join(seg[0] for seg in data[0] if seg and seg[0]) if data and data[0] else ""
-    src_lang = data[2] if len(data) > 2 else "auto"
-    return translated, src_lang
+    try:
+        async with session.get(url) as resp:
+            if resp.status != 200:
+                return None, None
+            data = await resp.json(content_type=None)
+        translated = "".join(seg[0] for seg in data[0] if seg and seg[0]) if data and data[0] else ""
+        src_lang = data[2] if len(data) > 2 else "auto"
+        return translated, src_lang
+    except Exception:
+        return None, None
 
 
 def _is_safe_public_url(url: str) -> bool:
@@ -165,20 +179,23 @@ async def unshorten_url(start_url: str, max_hops: int = 10) -> dict:
     if session is None or not _is_safe_public_url(current):
         return {"final_url": current, "hops": 0, "status": 0}
 
-    for _ in range(max_hops):
-        async with session.get(
-            current,
-            allow_redirects=False,
-            headers={"User-Agent": "Mozilla/5.0"},
-        ) as resp:
-            status_code = resp.status
-            loc = resp.headers.get("Location")
-            if status_code in (301, 302, 303, 307, 308) and loc:
-                next_url = urljoin(current, loc)
-                if not _is_safe_public_url(next_url):
+    try:
+        for _ in range(max_hops):
+            async with session.get(
+                current,
+                allow_redirects=False,
+                headers={"User-Agent": "Mozilla/5.0"},
+            ) as resp:
+                status_code = resp.status
+                loc = resp.headers.get("Location")
+                if status_code in (301, 302, 303, 307, 308) and loc:
+                    next_url = urljoin(current, loc)
+                    if not _is_safe_public_url(next_url):
+                        break
+                    current = next_url
+                    hops += 1
+                else:
                     break
-                current = next_url
-                hops += 1
-            else:
-                break
+    except Exception:
+        pass
     return {"final_url": current, "hops": hops, "status": status_code}
