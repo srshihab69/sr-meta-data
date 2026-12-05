@@ -130,6 +130,7 @@ def _get_footer_font(size: int):
 
 def images_to_pdf_bytes(images_bytes: list, footer_text: str = "Powered by NexusMeta X") -> bytes:
     pil_images = []
+    max_dim = 1600 if len(images_bytes) > 20 else 2400
     for raw in images_bytes:
         try:
             img = Image.open(io.BytesIO(raw))
@@ -137,9 +138,12 @@ def images_to_pdf_bytes(images_bytes: list, footer_text: str = "Powered by Nexus
                 rgba = img.convert("RGBA")
                 bg = Image.new("RGB", rgba.size, (255, 255, 255))
                 bg.paste(rgba, mask=rgba.split()[3])
-                pil_images.append(bg)
+                rgb = bg
             else:
-                pil_images.append(img.convert("RGB"))
+                rgb = img.convert("RGB")
+            if max(rgb.size) > max_dim:
+                rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+            pil_images.append(rgb)
         except Exception:
             continue
     if not pil_images:
@@ -166,7 +170,7 @@ def images_to_pdf_bytes(images_bytes: list, footer_text: str = "Powered by Nexus
     buf = io.BytesIO()
     first = pil_images[0]
     rest = pil_images[1:]
-    first.save(buf, format="PDF", save_all=True, append_images=rest)
+    first.save(buf, format="PDF", save_all=True, append_images=rest, quality=80)
     return buf.getvalue()
 
 
