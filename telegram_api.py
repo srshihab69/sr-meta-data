@@ -148,6 +148,7 @@ async def send_message(
     parse_mode: str = "HTML",
     reply_markup: dict = None,
     reply_to_message_id: int = None,
+    disable_preview: bool = False,
 ):
     payload = {
         "chat_id": chat_id,
@@ -157,6 +158,8 @@ async def send_message(
         payload["parse_mode"] = parse_mode
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
+    if disable_preview:
+        payload["link_preview_options"] = {"is_disabled": True}
     rp = reply_params(reply_to_message_id)
     if rp:
         payload["reply_parameters"] = rp
@@ -193,6 +196,7 @@ async def edit_message_text(
     text: str,
     parse_mode: str = "HTML",
     reply_markup: dict = None,
+    disable_preview: bool = False,
 ):
     payload = {
         "chat_id": chat_id,
@@ -203,6 +207,8 @@ async def edit_message_text(
         payload["parse_mode"] = parse_mode
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
+    if disable_preview:
+        payload["link_preview_options"] = {"is_disabled": True}
     return await tg_api("editMessageText", payload)
 
 
